@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Compare the worker lock with signed Noble indexes and public scanner releases."""
+
+import argparse
+import hashlib
+import json
+import lzma
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+COLLECT = ROOT / "scripts/collect-purple-metadata"
+sources = runpy.run_path(str(COLLECT))
+LOCK = ROOT / "images/purple/inputs.lock.json"
+
+
+def candidates(folder, arch, required):
+    found = {}
+    for suite in sources["SUITES"]:
+        path = folder / arch / suite
+        body = sources["verified_release"](folder, path / "InRelease", suite)
+        for comp in sources["COMPONENTS"]:
+            pin, size = sources["index_pin"](body, f"{comp}/binary-{arch}/Packages.xz")
+            raw = (path / (comp + ".xz")).read_bytes()
+            if len(raw) != size or hashlib.sha256(raw).hexdigest() != pin:
+                raise ValueError(f"Ubuntu metadata mismatch for {arch}/{suite}/{comp}")
+            for chunk in lzma.decompress(raw).split(b"\n\n"):
+                name = chunk.partition(b"\n")[0].removeprefix(b"Package: ").decode()
+                if name in required:
+                    rec = dict(
+                        re.findall(r"^([a-zA-Z0-9-]+): (.+)$", chunk.decode(), re.M)
+                    )
+                    found.setdefault(name, {})[suite] = rec
+    return found
+
+
+def compare(folder, live):
+    lock = json.loads(LOCK.read_text())["architectures"]
+    extra = json.loads((ROOT / "images/purple/tools.lock.json").read_bytes())
+    changes = []
+    for arch, parts in lock.items():
+        for name, row in extra["architectures"][arch]["tools"].items():
+            parts["core" if row["url"].endswith(".deb") else "scanners"][name] = row
+    for name, key in (("stable", "rust_manifest"), ("nightly", "nightly_manifest")):
+        pin = extra[key]
+        if live:
+            url = f"https://static.rust-lang.org/dist/channel-rust-{name}.toml"
+            with tempfile.TemporaryDirectory() as tmp:
+                raw = sources["fetch"](url, Path(tmp) / (name + ".toml"))
+        else:
+            raw = (folder / "ecosystems" / (name + ".toml")).read_bytes()
+        channel = tomllib.loads(raw.decode())
+        current = channel["pkg"]["rustc"]["version"]
+        if current != pin["version"]:
+            changes.append(
+                f"Rust {name} locked {pin['version']}, candidate {current} ({channel['date']})"
+            )
+        elif not live and hashlib.sha256(raw).hexdigest() != pin["sha256"]:
+            changes.append(f"Rust {name} saved manifest differs from lock")
+        else:
+            api = runpy.run_path(str(ROOT / "images/purple/image.py"))
+            group = key.removesuffix("_manifest")
+            for arch, parts in api["inputs"]().items():
+                try:
+                    api["check_channel"](arch, group, parts, channel)
+                except (KeyError, ValueError):
+                    changes.append(f"Rust {name} changed component for {arch}")
+    for arch, parts in lock.items():
+        debs = candidates(folder, arch, parts["core"])
+        for name, pin in parts["core"].items():
+            options = debs.get(name, {})
+            current = options.get("noble-updates") or options.get("noble")
+            if not current:
+                changes.append(f"{arch} {name} missing from package indexes")
+                continue
+            if (
+                current["Version"] != pin["version"]
+                or current["SHA256"] != pin["sha256"]
+            ):
+                changes.append(
+                    f"{arch} {name} locked {pin['version']}, candidate {current['Version']} (check SHA-256)"
+                )
+            security = options.get("noble-security")
+            if security and security["SHA256"] not in (
+                pin["sha256"],
+                current["SHA256"],
+            ):
+                changes.append(
+                    f"{arch} {name} separate security version {security['Version']}, compare Debian versions before changing"
+                )
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, pin in lock["amd64"]["scanners"].items():
+            if live:
+                url = sources["EXTRA"][name].split("/releases/")[0] + "/releases/latest"
+                rec = json.loads(sources["fetch"](url, Path(tmp) / name))
+            else:
+                rec = json.loads((folder / (name + ".json")).read_bytes())
+            version = rec["tag_name"].removeprefix("v")
+            if version != pin["version"]:
+                changes.append(f"{name} locked {pin['version']}, candidate {version}")
+                continue
+            for arch, parts in lock.items():
+                asset = parts["scanners"][name]
+                if not any(
+                    x["browser_download_url"] == asset["url"]
+                    and x["digest"] == "sha256:" + asset["sha256"]
+                    for x in rec["assets"]
+                ):
+                    changes.append(f"{arch} {name} release artifact missing or changed")
+    return changes
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--from-report",
+        type=Path,
+        help="offline comparison using a saved full report and its pinned scanner records",
+    )
+    args = parser.parse_args()
+    if args.from_report:
+        folder = args.from_report.resolve().parent
+        print("Comparing saved metadata. No live release queries.")
+    else:
+        cache = sources["CACHE"]
+        before = set(cache.glob("all-*/report.json"))
+        subprocess.run([str(COLLECT), "--all"], check=True)
+        (report,) = set(cache.glob("all-*/report.json")) - before
+        folder = report.parent
+    if json.loads((folder / "report.json").read_bytes())["errors"]:
+        raise SystemExit("Incomplete source report")
+    changes = compare(folder, not args.from_report)
+    print("Image update review. No files in the lock or installed cells have changed.")
+    for change in changes:
+        print(change)
+    if changes:
+        raise SystemExit(2)
+    print("PASS worker pins match the checked sources.")
+
+
+if __name__ == "__main__":
+    main()

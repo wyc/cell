@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Stage pinned public archives. Never extract, install or run downloaded code."""
+
+import argparse
+import base64
+import collections
+import concurrent.futures
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import tomllib
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / ".purple-build"
+CATALOG = ROOT / "images/purple/CATALOG.md"
+LOCK = ROOT / "images/purple/inputs.lock.json"
+HOSTS = set(
+    """archive.ubuntu.com ports.ubuntu.com github.com registry.npmjs.org
+static.rust-lang.org files.pythonhosted.org download.visualstudio.microsoft.com static.crates.io
+nodejs.org builds.dotnet.microsoft.com go.dev archive.apache.org www.openinfosecfoundation.org
+downloads.sourceforge.net download.libsodium.org ftp.postgresql.org services.gradle.org
+www.wireshark.org search.maven.org""".split()
+)
+PIN = re.compile(r"\]\((https://[^)]+)\) `([0-9a-f]{64}|[0-9a-f]{128})`")
+RUST = {
+    "Stable component index": ("rustc", "cargo", "rust-std", "clippy-preview"),
+    "Miri and fuzz toolchain index": ("rustc", "cargo", "rust-std"),
+    "Kani toolchain index": (
+        "rustc",
+        "cargo",
+        "rust-std",
+        "rustc-dev",
+        "rust-src",
+        "llvm-tools-preview",
+        "rustfmt-preview",
+    ),
+}
+
+
+def add(records, url, pin, label):
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc not in HOSTS
+        or parsed.fragment
+        or not re.fullmatch("[a-f0-9]{64}|[a-f0-9]{128}", pin)
+    ):
+        raise ValueError(f"Bad source or digest for {label}")
+    records.setdefault(pin, {"url": url, "label": label})
+
+
+def shared():
+    records = {}
+    for arch, groups in json.loads(LOCK.read_bytes())["architectures"].items():
+        for group in groups.values():
+            for name, item in group.items():
+                add(records, item["url"], item["sha256"], name + " " + arch)
+    section = ""
+    for line in CATALOG.read_text().splitlines():
+        if line.startswith("#"):
+            section = line
+            continue
+        fields = line.split(" | ")
+        if "opt-in" in section or "project inputs" in section:
+            continue
+        if len(fields) == 5 and fields[1].startswith("`"):
+            matches = PIN.findall(fields[3])
+            if not matches or len(matches) != fields[3].count("https://"):
+                raise ValueError("Incomplete catalog pins for " + fields[0])
+        elif section == "### .NET diagnostics artifact pins" and len(fields) == 3:
+            matches = PIN.findall(fields[2])
+        else:
+            continue
+        for url, pin in matches:
+            add(records, url, pin, fields[0])
+    return records
+
+
+def rust_components(records, label, raw):
+    obj = tomllib.loads(raw.decode())
+    for name in RUST[label]:
+        targets = obj["pkg"][name]["target"]
+        for target in (
+            ["*"]
+            if "*" in targets
+            else ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+        ):
+            component = targets[target]
+            if not component["available"] or not component["xz_url"].startswith(
+                "https://static.rust-lang.org/dist/"
+            ):
+                raise ValueError("Invalid Rust component " + name)
+            add(records, component["xz_url"], component["xz_hash"], name + " " + target)
+
+
+def project(lock):
+    raw = lock.read_bytes()
+    obj = json.loads(raw)
+    if obj.get("lockfileVersion") not in (2, 3) or not obj.get("packages"):
+        raise ValueError("Expected npm package-lock v2 or v3")
+    records = {}
+    for key, pkg in obj["packages"].items():
+        if not key or pkg.get("inBundle"):
+            continue
+        url = pkg.get("resolved", "")
+        sri = pkg.get("integrity", "")
+        if not re.fullmatch(
+            r"https://registry\.npmjs\.org/(?:@[a-zA-Z0-9_.~-]+/)?[a-zA-Z0-9_.~-]+/-/[a-zA-Z0-9_.+~-]+\.tgz",
+            url,
+        ) or not sri.startswith("sha512-"):
+            raise ValueError(
+                "Only public npm tarballs with SHA-512 integrity are supported"
+            )
+        pin = base64.b64decode(sri[7:], validate=True).hex()
+        if len(pin) != 128:
+            raise ValueError("Bad npm SHA-512")
+        add(records, url, pin, "npm")
+    return hashlib.sha256(raw).hexdigest(), records
+
+
+def valid(path, pin):
+    if path.is_symlink() or not path.is_file():
+        return False
+    with path.open("rb") as stream:
+        return (
+            hashlib.file_digest(
+                stream, "sha512" if len(pin) == 128 else "sha256"
+            ).hexdigest()
+            == pin
+        )
+
+
+def npm_path(cache, pin):
+    return cache / "_cacache" / "content-v2" / "sha512" / pin[:2] / pin[2:4] / pin[4:]
+
+
+def private(folder):
+    if not folder.exists():
+        if folder != OUT:
+            private(folder.parent)
+        folder.mkdir(mode=0o700, exist_ok=True)
+    info = folder.stat()
+    if (
+        folder.is_symlink()
+        or not folder.is_dir()
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o077
+    ):
+        raise ValueError(f"Unsafe output directory {folder}")
+
+
+def cache_sources():
+    paths = collections.defaultdict(list)
+    for p in (ROOT / ".purple-metadata").glob("*/**/*"):
+        if p.suffix in (".toml", ".csv") and p.is_file() and not p.is_symlink():
+            paths[p.name].append(p)
+    for p in (Path.home() / "Library/Caches/Homebrew/downloads").glob("*--*"):
+        paths[p.name.partition("--")[2]].append(p)
+    for p in (Path.home() / ".cargo/registry/cache").glob("index.crates.io-*/*.crate"):
+        paths[p.name].append(p)
+    return paths
+
+
+def lookup(url, pin, paths):
+    leaf = urlsplit(url).path.rsplit("/", 1)[-1]
+    if url.startswith("https://registry.npmjs.org/") and len(pin) == 128:
+        yield npm_path(Path.home() / ".npm", pin)
+    if url.startswith("https://static.rust-lang.org/"):
+        yield Path.home() / ".rustup/downloads" / pin
+        if leaf.endswith(".toml"):
+            for k in ("stable.toml", "nightly.toml", "kani-nightly.toml"):
+                yield from paths.get(k, [])
+    if leaf == "checksums.csv":
+        yield from paths.get("dotnet-diagnostics.csv", [])
+    yield from paths.get(leaf, [])
+
+
+def download(url, tmp):
+    subprocess.run(
+        [
+            "curl",
+            "-q",
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            "5",
+            "--connect-timeout",
+            "20",
+            "--max-time",
+            "900",
+            "--max-filesize",
+            "2147483648",
+            "--retry",
+            "2",
+            "--output",
+            str(tmp),
+            url,
+        ],
+        check=True,
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+
+
+def stage(pin, item, dest, paths, local):
+    if valid(dest, pin):
+        return "cached"
+    private(dest.parent)
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as f:
+        tmp = Path(f.name)
+    try:
+        for src in lookup(item["url"], pin, paths):
+            if valid(src, pin):
+                shutil.copyfile(src, tmp)
+                origin = "local"
+                break
+        else:
+            if local:
+                return "missing"
+            download(item["url"], tmp)
+            origin = "downloaded"
+        if not valid(tmp, pin):
+            return "digest mismatch"
+        tmp.replace(dest)
+        return origin
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def run(records, folder, paths, local, npm=False):
+    private(folder)
+    status = {}
+
+    def dest(pin):
+        return npm_path(folder, pin) if npm else folder / pin
+
+    def execute(pool, subset):
+        jobs = {
+            pool.submit(stage, k, records[k], dest(k), paths, local): k for k in subset
+        }
+        for job in concurrent.futures.as_completed(jobs):
+            k = jobs[job]
+            try:
+                status[k] = job.result()
+            except subprocess.CalledProcessError as e:
+                status[k] = f"curl exit {e.returncode}"
+            except OSError as e:
+                status[k] = f"file error {e.errno}"
+            if len(status) % 25 == 0:
+                print(f"{len(status)}/{len(records)} checked", flush=True)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        indexes = [k for k, v in records.items() if v["label"] in RUST]
+        execute(pool, indexes)
+        for k in indexes:
+            if valid(dest(k), k):
+                rust_components(records, records[k]["label"], dest(k).read_bytes())
+        execute(pool, records.keys() - status.keys())
+    failed = {
+        k: v for k, v in status.items() if v not in ("local", "downloaded", "cached")
+    }
+    report = {
+        "counts": dict(collections.Counter(status.values())),
+        "missing": failed,
+        "inputs": records,
+    }
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as f:
+        f.write(json.dumps(report, sort_keys=True, indent=2).encode())
+    Path(f.name).replace(folder / "packages.json")
+    print(
+        f"{len(records) - len(failed)}/{len(records)} verified. Report in {folder / 'packages.json'}",
+        flush=True,
+    )
+    return len(failed)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--npm-lock",
+        type=Path,
+        help="also stage the specified public npm lock in a separate cache",
+    )
+    parser.add_argument("--project-only", action="store_true")
+    parser.add_argument(
+        "--local-only",
+        action="store_true",
+        help="reuse verified local archives without network access",
+    )
+    args = parser.parse_args()
+    if args.project_only and not args.npm_lock:
+        parser.error("--project-only needs --npm-lock")
+    if os.geteuid() == 0:
+        parser.error("Run without sudo")
+    os.umask(0o077)
+    private(OUT)
+    paths = cache_sources()
+    pending = 0
+    if args.npm_lock:
+        key, records = project(args.npm_lock)
+        pending += run(records, OUT / "projects" / key, paths, args.local_only, True)
+    if not args.project_only:
+        pending += run(shared(), OUT / "cache", paths, args.local_only)
+    if pending:
+        raise SystemExit(
+            f"{pending} missing or rejected archives. Rerun to retry only those inputs."
+        )
+    print("PASS all selected archive hashes. No packages installed.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,54 @@
+#!/bin/bash
+# Called with native, verified OCI layer files. No existing VM is used.
+set -euo pipefail
+umask 077
+family=$1
+[[ $family == purple || $family == folio ]] || exit 2
+arch=$2
+shift 2
+case "$(uname -s)/$(uname -m)/$arch" in
+  Darwin/arm64/arm64|Darwin/x86_64/amd64) driver=vz; tmp=/private/tmp ;;
+  Linux/aarch64/arm64|Linux/x86_64/amd64) driver=qemu; tmp=/tmp ;;
+  *) echo 'Unsupported native Lima platform' >&2; exit 1 ;;
+esac
+case "$arch" in
+  arm64) cpu=aarch64; pin=1d6bffe64b848468ac97f821d369a4846d983de1800ccf6b5ec8853e85cefc55 ;;
+  amd64) cpu=x86_64; pin=6a81c37564db9b1ee84e141922625e1d7c5b389b99bb3c572e0243607d5bb4d2 ;;
+esac
+home=$(mktemp -d "$tmp/cell-test.XXXXXXXX")
+export LIMA_HOME="$home"
+cleanup() {
+  status=$?
+  trap - EXIT
+  if [[ -f $home/check/lima.yaml ]]; then
+    limactl delete --force --tty=false --log-level=warn check || {
+      echo "Could not remove temporary VM in $home" >&2
+      exit 1
+    }
+  fi
+  if [[ $home == "$tmp"/cell-test.???????? && ! -L $home ]]; then
+    rm -rf -- "$home"
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+echo "Testing linux/$arch in disposable Lima VM $home"
+limactl create --tty=false --name check --vm-type="$driver" --cpus=2 --memory=4 --disk=16 \
+    --mount-none --containerd=none --set \
+    ".images = [{\"location\":\"https://cloud-images.ubuntu.com/releases/noble/release-20260926/ubuntu-24.04-server-cloudimg-$arch.img\",\"arch\":\"$cpu\",\"digest\":\"sha256:$pin\"}]" \
+    --set '.propagateProxyEnv = false | .ssh.forwardAgent = false | .ssh.loadDotSSHPubKeys = false | .portForwards = [{"guestIP":"0.0.0.0","guestIPMustBeZero":false,"proto":"any","ignore":true}]' \
+    template:ubuntu-24.04
+limactl start check --tty=false --timeout=4m
+# Transfer only the verified layers. No host filesystem, SSH agent or container socket.
+digests=()
+for file in "$@"; do
+  digest=${file##*/}
+  [[ $digest =~ ^[0-9a-f]{64}$ ]]
+  digests+=("$digest")
+  # The guest shell expands its digest argument.
+  # shellcheck disable=SC2016
+  limactl shell --tty=false --workdir /tmp check -- sh -ec \
+    'umask 077; set -C; cat > "$1"; echo "$1  $1" | sha256sum -c -' sh "$digest" < "$file"
+done
+limactl shell --tty=false --workdir /tmp check -- sudo -n timeout 180 unshare --net --mount --pid --fork -- bash -se -- "${digests[@]}" < "$(dirname "$0")/../$family/guest-smoke"

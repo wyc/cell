@@ -1,0 +1,93 @@
+{
+  "c1c223b832ee4087cbea22d2172f59b7d4d79706e2e0ffa596ef21bc09d5f3c8": {
+    "amd64": {
+      "layers": [
+        [
+          "c2e60ea24bcdbbeb12d7d5afb0c6207dfb8fa1b72ad19b11b4bcc8cd6ff53c43",
+          64143360
+        ],
+        [
+          "40b563f793b0635c42e1cf0b8b9e77c07ba681879f1f86caae1020f7e32f2bf6",
+          350382080
+        ],
+        [
+          "c7d06cd4022d212563356b74702a9c3cb6bf2ecdf59199a05df6aa0d907dd906",
+          191416320
+        ],
+        [
+          "c317cc1580ee9e4223444766b88d62ea8a184ca35a503f302e9e25a0528fe25f",
+          1014282240
+        ],
+        [
+          "96d46d0f39854314086f2d0281e2a18476a7f35a3b1b0e143a2747424125c2cd",
+          700600320
+        ]
+      ],
+      "tree": "20125146668ff720bdf1e55d47aecca9aa12b517e42c6dd6082f4b85fca6630c"
+    },
+    "arm64": {
+      "layers": [
+        [
+          "9e6efe7265b7f8685b795a5a86b3e963f59cbb4d10caf1a594d4958f6f9e9a68",
+          76728320
+        ],
+        [
+          "d891fca52884fbfc13bd21e4350757cd3b76e30dbdf0b90f9cdea26507cd22ad",
+          324966400
+        ],
+        [
+          "6feddb98a5c54dcb25954001749f9361c82a35e3285d1a4e4b2e1d762fff7257",
+          179128320
+        ],
+        [
+          "e40fb7c485de3731a23a7781e50b934aed180f0538aba55b39647e4f06429a76",
+          864880640
+        ],
+        [
+          "94b2ab17bb826a456681390269c3af80eae8dc1af5c729cbdf02bf21b14f60e1",
+          595015680
+        ]
+      ],
+      "tree": "10dd1f7b74a1a56b1d994e5da3f51222ab150cec89b8ed0d0a11825534f2bb51"
+    },
+    "version": "0.1.0"
+  },
+  "c69b1d579ba766dd710c197bd2d44e3e9d12e948a84172dfb5f1e074c0ab94f2": {
+    "amd64": {
+      "layers": [
+        [
+          "c2e60ea24bcdbbeb12d7d5afb0c6207dfb8fa1b72ad19b11b4bcc8cd6ff53c43",
+          64143360
+        ],
+        [
+          "42ef48bda75d504db849ed0d25b4f08cd9e0b35dd3e6fd43e08b61588c05294f",
+          1446645760
+        ],
+        [
+          "30651ad20bbc3983b1ba2e19376f8d796d7d5cab5095a3dafa9416eb2b948f60",
+          61440
+        ]
+      ],
+      "tree": "6bf37993ae950ef24b6f32f511e774dd8d76273aeb0f02b90f0a59bc6880c078"
+    },
+    "arm64": {
+      "layers": [
+        [
+          "9e6efe7265b7f8685b795a5a86b3e963f59cbb4d10caf1a594d4958f6f9e9a68",
+          76728320
+        ],
+        [
+          "c9e224d0ac0ff236cc84b6e0822ea1db37fea110720c6003e3c0315b69de8ace",
+          1457817600
+        ],
+        [
+          "30651ad20bbc3983b1ba2e19376f8d796d7d5cab5095a3dafa9416eb2b948f60",
+          61440
+        ]
+      ],
+      "tree": "a7d9422740eec746f7f5fbc71670d84acbf8539bb27f698816165289e32e09da"
+    },
+    "family": "folio",
+    "version": "0.1.0"
+  }
+}

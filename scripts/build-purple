@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python3 -IB -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else "Python 3.11 or newer required")'
+if [[ " $* " == *" --plan "* || " $* " == *" --help "* || " $* " == *" -h "* ]]; then
+    exec python3 -IB images/purple/image.py "$@"
+fi
+umask 077
+[[ ! -L .purple-build ]] || { echo 'Refusing linked build directory' >&2; exit 1; }
+mkdir -p .purple-build
+log=$(mktemp .purple-build/run.XXXXXXXX)
+echo "Build log: $log"
+python3 -IB images/purple/image.py "$@" 2>&1 | tee -a "$log"

@@ -1,0 +1,106 @@
+#!/bin/bash
+# Called by the Lima administrative user before any agent process.
+set -euo pipefail
+stage() { printf 'CHECK %s\n' "$1"; }
+
+stage image
+test -f /etc/cell-isolated
+test -f /etc/cell-workspace-v3
+stage hostname
+# Lima assigns the clone a new hostname. The base only knows its build
+# name, and the isolated resolver deliberately never queries external DNS.
+host=$(hostname)
+[[ $host =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$ ]]
+if ! awk -v h="$host" '$1=="127.0.1.1" && $2==h {found=1} END {exit !found}' /etc/hosts; then
+  printf '127.0.1.1 %s\n' "$host" >> /etc/hosts
+fi
+stage memory
+test ! -e /run/workspace
+test "$(wc -l < /proc/swaps)" -eq 1
+test "$(cat /proc/sys/kernel/core_pattern)" = /dev/null
+test "$(cat /proc/sys/kernel/core_uses_pid)" = 0
+test "$(cat /sys/kernel/kexec_crash_loaded)" = 0
+stage sudoers
+visudo -cq
+test "$(cat /etc/sudoers.d/zz-workspace)" = \
+  'Defaults!/usr/local/sbin/workspace !log_input, !log_output, !log_subcmds'
+# Reject conflicting I/O capture or command tracing, even in another drop-in.
+awk '
+  /^[[:space:]]*#/ {next}
+  {if (tolower($0) ~ /(^|[[:space:],:])log_(input|output|stdin|stdout|stderr|ttyin|ttyout|subcmds)/) exit 1}
+' /etc/sudoers /etc/sudoers.d/*
+stage accounts
+test "$(id -u agent)" -ne 0
+test "$(id -Gn agent)" = agent
+test "$(id -u relay)" -ne 0
+test "$(id -u relay)" != "$(id -u agent)"
+stage mounts
+# Only a fresh disposable boot can receive host-approved share targets.
+# Compare the complete set before remounting any of them.
+shares=$(findmnt -rn -o FSTYPE,TARGET)
+shares=$(awk '$1 ~ /^(virtiofs|9p|fuse\.sshfs)$/ {print}' <<<"$shares" | LC_ALL=C sort)
+if (( $# > 1 )); then
+  stage shares
+  expected=$(printf 'virtiofs %s\n' "${@:2}" | LC_ALL=C sort)
+  [[ $shares == "$expected" ]]
+  for target in "${@:2}"; do
+    [[ $target =~ ^/mnt/cell-[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]
+    [[ $(findmnt -rnR -o TARGET "$target") == "$target" ]]
+    mount -o remount,bind,ro,nosuid,nodev,noexec "$target"
+    options=$(findmnt -rn -M "$target" -o VFS-OPTIONS)
+    for option in ro nosuid nodev noexec; do
+      [[ ,$options, == *,$option,* ]]
+    done
+    runuser -u agent -- test -r "$target"
+    runuser -u agent -- test -x "$target"
+  done
+else
+  [[ -z $shares ]]
+fi
+test ! -S /run/containerd/containerd.sock
+test ! -S /run/buildkit/buildkitd.sock
+if mountpoint -q /mnt/lima-cidata; then
+  umount /mnt/lima-cidata
+fi
+deadline=$((SECONDS + 15))
+for unit in nftables dnsmasq; do
+  stage "$unit"
+  until systemctl is-active --quiet "$unit"; do
+    if systemctl is-failed --quiet "$unit" || (( SECONDS >= deadline )); then exit 1; fi
+    sleep 1
+  done
+done
+stage firewall
+[[ $1 =~ ^[0-9]{4,5}$ ]]
+(( 1024 < $1 && $1 < 65536 ))
+nft -n list table inet cell >/dev/null
+stage relay
+# Replace the table atomically from the host-supplied startup program. Do not
+# import rules from a clone's persistent filesystem.
+relay_uid=$(id -u relay)
+nft -f - <<RULES
+delete table inet cell
+table inet cell {
+  chain out {
+    type filter hook output priority 0; policy drop;
+    oifname "lo" accept
+    ct state established,related ct direction reply accept
+    meta skuid $relay_uid ip daddr 192.168.5.2 tcp dport $1 accept
+  }
+}
+RULES
+stage rules
+rules=$(nft -n list chain inet cell out)
+# Require the exact relay UID, address and TCP port within the same rule.
+# nft versions differ in how they print connection-tracking bitmasks.
+awk -v uid="$relay_uid" -v port="$1" '
+  /type filter hook output .*policy drop;/ {drop=1}
+  $NF == "accept" {n++}
+  $1 == "oifname" && $2 == "\"lo\"" && $3 == "accept" && NF==3 {lo=1}
+  $1 == "ct" && $2 == "state" && $NF == "accept" && /ct direction (reply|1|0x0*1) accept$/ {reply=1}
+  $1 == "meta" && $2 == "skuid" && $3 == uid && $4 == "ip" && $5 == "daddr" &&
+    $6 == "192.168.5.2" && $7 == "tcp" && $8 == "dport" && $9 == port &&
+    $10 == "accept" && NF==10 {relay=1}
+  END {exit !(drop && lo && reply && relay && n==3)}
+' <<<"$rules"
+stage ready

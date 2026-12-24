@@ -1,0 +1,18 @@
+#!/bin/bash
+set -eu
+name=${1:?provide a cell name}
+shift
+mode=open
+for option in "$@"; do
+  case "$option" in
+    --prompt-stdin|--bundle-stdin) mode=run ;;
+    --save-out) ;;
+    *) echo 'Private tasks must use --prompt-stdin or --bundle-stdin.' >&2; exit 2 ;;
+  esac
+done
+cli="$(dirname "$0")/cell"
+if ! version=$("$cli" --version </dev/null) || [[ ! "$version" =~ ^cell\ (3|[34]\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]{0,2})?)$ ]]; then
+  echo 'Incognito requires a Cell 3 or 4 launcher and a workspace-capable cell.' >&2
+  exit 2
+fi
+exec "$cli" "$mode" "$name" --incognito "$@"

@@ -1,0 +1,6 @@
+image = "base"
+model = "1214"
+cpus = 4
+memory = "8GiB"
+disk = "64GiB"
+scratch = "2GiB"

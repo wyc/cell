@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Optional NEAR dependency for the standard Linux installation.
+# Published checksums at https://nodejs.org/en/blog/release/v24.24.0
+set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin
+[[ $EUID != 0 && $(uname -s) == Linux && $# == 0 ]] || {
+  echo 'Run ./scripts/install-linux-node as the Linux operator.' >&2
+  exit 2
+}
+dest=/opt/cell/bin/node
+[[ -x /opt/cell/bin/cell && ! -L /opt/cell/bin ]] || {
+  echo 'Install Cell first.' >&2
+  exit 2
+}
+if [[ -e $dest || -L $dest ]]; then
+  installed=$(sudo -u cell "$dest" --version)
+  if ! dpkg --compare-versions "${installed#v}" ge 24.22.1; then
+    echo "Existing $dest is $installed. Review before upgrading. No changes made." >&2
+    exit 2
+  fi
+  echo "Cell already has Node $installed at $dest. No changes made."
+  exit 0
+fi
+version=24.24.0
+case "$(uname -m)" in
+  x86_64)
+    arch=x64
+    sha=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 ;;
+  aarch64)
+    arch=arm64
+    sha=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 ;;
+  *) echo 'Unsupported Node architecture.' >&2; exit 2 ;;
+esac
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+cd "$stage"
+dist="node-v$version-linux-$arch"
+curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 240 \
+  "https://nodejs.org/dist/v$version/$dist.tar.xz" -o "$dist.tar.xz"
+echo "$sha  $dist.tar.xz" | sha256sum -c -
+tar -xJf "$dist.tar.xz" --strip-components=2 "$dist/bin/node"
+[[ $(./node --version) == "v$version" ]]
+# Only the verified binary needs privilege. Publish without replacing another install.
+sudo install -o root -g root -m 0755 node "$dest-$version"
+sudo ln -sT "node-$version" "$dest"
+sudo -u cell "$dest" --version
+echo "Installed Node for Cell at $dest. System Node unchanged."

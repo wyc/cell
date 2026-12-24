@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# First installation on an existing Ubuntu host. AppArmor changes require review.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+review=0
+if [[ $# == 1 && $1 == --review-bwrap ]]; then
+  review=1
+  shift
+fi
+if [[ $# != 0 ]]; then
+  echo 'Usage: ./scripts/install-linux [--review-bwrap]'
+  echo 'Run as the intended operator on Ubuntu 24.04 with KVM and sudo.'
+  echo 'Installs system packages, Lima and Cell, builds the base and tests a disposable VM.'
+  echo 'With --review-bwrap, offer to enable the Ubuntu Bubblewrap profile if needed.'
+  [[ $# == 1 && $1 == --help ]] && exit 0
+  exit 2
+fi
+if [[ $(uname -s) != Linux || $EUID == 0 || ! -c /dev/kvm ]]; then
+  echo 'Run as a regular user on an Ubuntu 24.04 host with /dev/kvm.' >&2
+  exit 2
+fi
+# shellcheck source=/dev/null
+if ! ( . /etc/os-release; [[ $ID == ubuntu && $VERSION_ID == 24.04 ]] ); then
+  echo 'This installer supports Ubuntu 24.04 only.' >&2
+  exit 2
+fi
+if id cell >/dev/null 2>&1 || command -v cell >/dev/null; then
+  echo 'Existing Cell command or account. Review before upgrading with sudo ./setup-host.sh.' >&2
+  exit 2
+fi
+for path in /opt/cell /usr/local/bin/{cell,cell-incognito,cell-egress-test}; do
+  if [[ -e $path || -L $path ]]; then
+    echo "Existing $path. Review before upgrading with sudo ./setup-host.sh." >&2
+    exit 2
+  fi
+done
+. ./scripts/linux-deps.sh
+probe_network() {
+  /usr/bin/bwrap --unshare-net --bind / / -- /bin/true
+}
+
+review_bwrap() (
+  set -euo pipefail
+  target=/etc/apparmor.d/bwrap-userns-restrict
+  if [[ ! -t 0 || -e $target || -L $target || $(sysctl -n kernel.apparmor_restrict_unprivileged_userns) != 1 ]]; then
+    echo 'Need a terminal, Ubuntu namespace restrictions and no existing Bubblewrap profile at the target path. Review host policy manually.' >&2
+    exit 1
+  fi
+  # Download the package without enabling its other application profiles.
+  tmp=$(mktemp -d)
+  stage=
+  loaded=0
+  # shellcheck disable=SC2329 # Invoked by the EXIT trap.
+  cleanup_review() {
+    rm -rf -- "$tmp"
+    [[ -n $stage ]] || return 0
+    if (( loaded )); then
+      sudo apparmor_parser -K -R "$stage/profile" || {
+        echo "Could not unload the test profile. Review $stage/profile immediately." >&2
+        return 1
+      }
+    fi
+    sudo rm -f -- "$stage/profile"
+    sudo rmdir -- "$stage"
+  }
+  trap cleanup_review EXIT
+  trap 'exit 130' INT TERM HUP
+  (
+    cd "$tmp"
+    apt-get download apparmor-profiles
+    dpkg-deb --fsys-tarfile apparmor-profiles_*.deb |
+      tar -xOf - ./usr/share/apparmor/extra-profiles/bwrap-userns-restrict > profile
+  )
+  # Review, test and publish the same root-owned file. Never replace a profile.
+  stage=$(sudo mktemp -d /etc/.cell-bwrap.XXXXXXXX)
+  sudo install -m 0644 "$tmp/profile" "$stage/profile"
+  sudo cat "$stage/profile"
+  echo
+  echo 'This changes namespace permissions for Bubblewrap users across this host.'
+  echo 'The global restriction stays enabled. A successful test makes the profile persistent.'
+  read -r -p 'Type enable to load and test this profile, or Return to cancel: ' answer
+  [[ $answer == enable ]] || { echo 'Cancelled. No profile loaded.'; exit 1; }
+  sudo apparmor_parser -K -a "$stage/profile"
+  loaded=1
+  probe_network
+  sudo ln -T "$stage/profile" "$target"
+  loaded=0
+  echo 'PASS private network namespace. Ubuntu Bubblewrap profile enabled.'
+)
+
+echo 'Installing QEMU and Ubuntu dependencies…'
+cell_install_packages "$@"
+if ! probe_network; then
+  if (( review )); then
+    review_bwrap
+  else
+    echo 'Private network namespaces unavailable. Run ./scripts/install-linux --review-bwrap to review the Ubuntu Bubblewrap profile. No policy changed by Cell.' >&2
+    exit 1
+  fi
+fi
+echo 'Checking Lima…'
+cell_install_lima
+echo 'Installing Cell under /opt/cell with a service account and operator sudo rule…'
+sudo ./setup-host.sh
+cell system doctor
+cell system doctor --privacy
+./scripts/check-linux
+cell image build
+cell test vm

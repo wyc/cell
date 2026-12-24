@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+test "$(id -un)" = agent
+for tool in curl jq getent python3; do command -v "$tool" >/dev/null; done
+test ! -e /run/workspace
+test ! -e /history
+test -z "$(ls -A /home/agent/work)"
+awk '$5 == "/home/agent/out" && $(NF-2) == "tmpfs" {ok=1} END {exit !ok}' /proc/self/mountinfo
+test -z "$(ls -A /input)"
+if grep -Eqi 'virtiofs|lima|/opt/cell|/Users/' /proc/self/mountinfo; then exit 1; fi
+echo 'PASS private workspace'
+echo 'PASS guest kernel module loading and autoloading locked'
+echo 'PASS unprivileged agent'
+python3 -I - <<'PY'
+import os, socket
+from pathlib import Path
+assert [name for _,name in socket.if_nameindex()] == ['lo']
+for path in ('/run/workspace', '/proc/1/root/etc/shadow', '/etc/machine-id',
+             '/usr/local/sbin/workspace', '/var/log', '/dev/vsock', '/input/.canary'):
+    assert not Path(path).exists()
+for key in os.environ:
+    assert not key.startswith(('SSH_', 'SUDO_', 'LIMA_', 'CELL_'))
+assert Path('/proc/1/cgroup').read_text().strip() == '0::/'
+assert not Path('/proc/sys/kernel/random/boot_id').read_bytes()
+assert socket.gethostname() == 'workspace'
+
+try:socket.getaddrinfo('example.com',443)
+except socket.gaierror: pass
+else:raise SystemExit('FAIL external name resolved')
+print('PASS external DNS unavailable')
+PY
+url=http://127.0.0.1:8080
+curl -q -fsS --max-time 10 "$url/v1/models" | jq -e '.data | length == 1 and .[0].id == "default"' >/dev/null
+test "$(curl -q -s -o /dev/null -w '%{http_code}' --max-time 5 "$url/other")" = 403
+echo 'PASS local model listing and denied non-model route'

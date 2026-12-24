@@ -1,0 +1,7 @@
+#!/bin/bash
+# Unprivileged real-model exercise, no external service or guest required.
+set -eu
+base=$(cd "$(dirname "$0")/.." && pwd -P)
+py=${CELL_TEST_PYTHON:-/opt/cell/venv/bin/python}
+[[ -x "$py" ]] || py=python3
+exec "$py" -IB "$base/tests/local_smoke.py" "$@"

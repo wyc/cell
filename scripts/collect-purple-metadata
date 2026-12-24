@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""Public metadata only. No package installs, model access or image pulls."""
+
+import argparse
+import base64
+import concurrent.futures
+import datetime as dt
+import email.utils
+import hashlib
+import json
+import lzma
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+CACHE = Path(__file__).resolve().parents[1] / ".purple-metadata"
+CATALOG = CACHE.parent / "images/purple/CATALOG.md"
+# https://wiki.ubuntu.com/Security/FAQ
+KEY = "F6ECB3762474EDA9D21B7022871920D1991BC93C"
+ARCHIVES = {
+    "amd64": "https://archive.ubuntu.com/ubuntu",
+    "arm64": "https://ports.ubuntu.com/ubuntu-ports",
+}
+SUITES = ("noble", "noble-updates", "noble-security")
+COMPONENTS = ("main", "universe")
+# Supplement signed Ubuntu indexes with upstream release and license metadata.
+EXTRA = {
+    "ubuntu-oci": "https://raw.githubusercontent.com/docker-library/repo-info/master/repos/ubuntu/remote/24.04.md",
+    "dotnet": "https://raw.githubusercontent.com/dotnet/core/main/release-notes/10.0/releases.json",
+    **{
+        name: f"https://api.github.com/repos/{repo}/releases/tags/v{version}"
+        for name, repo, version in [
+            ("runner", "actions/runner", "2.339.1"),
+            ("codeql", "github/codeql-cli-binaries", "2.27.7"),
+            ("cosign", "sigstore/cosign", "3.1.7"),
+            ("trivy", "aquasecurity/trivy", "0.77.0"),
+            ("syft", "anchore/syft", "1.58.0"),
+            ("osv-scanner", "google/osv-scanner", "2.7.1"),
+            ("gitleaks", "gitleaks/gitleaks", "8.30.1"),
+            ("gh", "cli/cli", "2.108.0"),
+        ]
+    },
+    **{
+        name: f"https://pypi.org/pypi/{name}/{version}/json"
+        for name, version in [
+            ("hypothesis", "6.177.1"),
+            ("semgrep", "1.189.0"),
+            ("volatility3", "2.28.2"),
+        ]
+    },
+}
+
+
+# Review pins only. A refresh must not silently select new package releases.
+NPM = {
+    "@axe-core/playwright": "4.14.1",
+    "@digitalbazaar/bbs-2023-cryptosuite": "2.0.1",
+    "@node-saml/node-saml": "5.2.0",
+    "@openid4vc/oauth2": "0.11.0",
+    "@openid4vc/openid4vci": "0.11.0",
+    "@openid4vc/openid4vp": "0.11.0",
+    "@playwright/test": "1.66.1",
+    "@sd-jwt/sd-jwt-vc": "0.25.1",
+    "@simplewebauthn/browser": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
+    "@stoplight/spectral-cli": "6.17.1",
+    "@testing-library/dom": "10.4.2",
+    "@vitest/coverage-v8": "5.1.2",
+    "@yarnpkg/cli-dist": "4.19.0",
+    "axe-core": "4.14.1",
+    "fast-check": "5.0.1",
+    "jose": "6.3.1",
+    "jsdom": "31.3.0",
+    "knip": "6.56.2",
+    "msw": "3.0.11",
+    "node-gyp": "13.2.0",
+    "oidc-provider": "9.16.1",
+    "openid-client": "6.9.1",
+    "playwright": "1.66.1",
+    "playwright-core": "1.66.1",
+    "pnpm": "12.30.1",
+    "scimmy": "1.3.5",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2",
+    "vue-tsc": "3.4.3",
+}
+BASES = {
+    "ubuntu": EXTRA["ubuntu-oci"],
+    "buildpack-deps": "https://raw.githubusercontent.com/docker-library/repo-info/master/repos/buildpack-deps/remote/noble.md",
+    "playwright": "https://mcr.microsoft.com/v2/playwright/manifests/v1.66.1-noble",
+}
+ECOSYSTEMS = {
+    "stable.toml": "https://static.rust-lang.org/dist/channel-rust-1.100.1.toml",
+    "nightly.toml": "https://static.rust-lang.org/dist/2026-12-15/channel-rust-nightly.toml",
+    "kani-nightly.toml": "https://static.rust-lang.org/dist/2026-08-21/channel-rust-nightly.toml",
+    "kani.json": "https://api.github.com/repos/model-checking/kani/releases/tags/kani-0.68.0",
+    "node.json": "https://nodejs.org/dist/index.json",
+    "browser.json": BASES["playwright"],
+    "browsers.json": "https://raw.githubusercontent.com/microsoft/playwright/v1.66.1/packages/playwright-core/browsers.json",
+    **{
+        f"{name}.index": f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}"
+        for name in (
+            "cargo-semver-checks",
+            "cargo-machete",
+            "proptest",
+            "kani-verifier",
+        )
+    },
+    **{
+        name.replace("/", "_") + ".json": "https://registry.npmjs.org/"
+        + name.replace("/", "%2f")
+        + "/"
+        + version
+        for name, version in NPM.items()
+    },
+}
+
+
+# Discovery only. These are public source records, not platform binaries.
+FORMULAE = {
+    name: f"https://formulae.brew.sh/api/formula/{name}.json"
+    for name in """act actionlint bindgen buf buildkit bundletool cargo-auditable cargo-bloat cargo-deny cargo-expand cargo-fuzz cargo-llvm-cov cargo-nextest chainsaw checkstyle eslint exiftool go gradle hurl kotlin ktlint llvm@22 libfido2 libplist libsodium libxmlsec1 maven node@22 node@24 opa openfga opentofu postgresql@17 prettier ruff rust sccache shellcheck sigma-cli sleuthkit softhsm stylelint suricata swift swiftformat typescript umoci uv vite wasm-bindgen wasm-tools yara-x zxing-cpp""".split()
+}
+
+RUNTIME_FORMULAE = {
+    name: f"https://formulae.brew.sh/api/formula/{name}.json"
+    for name in (
+        "delve",
+        "flamegraph",
+        "grpcurl",
+        "hyperfine",
+        "toxiproxy",
+        "valkey",
+        "wiremock-standalone",
+        "wireshark",
+    )
+}
+RUNTIME = {
+    **RUNTIME_FORMULAE,
+    "dotnet-diagnostics": "https://github.com/dotnet/diagnostics/releases/download/v10.0.750501/checksums.csv",
+    "pycose": "https://pypi.org/pypi/pycose/1.1.0/json",
+    "otelcol": "https://api.github.com/repos/open-telemetry/opentelemetry-collector-releases/releases/tags/v0.167.0",
+}
+
+
+def source_in_catalog(version, url, checksum):
+    return any(
+        f"| `{version}` |" in line and f"]({url}) `{checksum}`" in line
+        for line in (CATALOG).read_text().splitlines()
+    )
+
+
+def formula_record(root, name, url):
+    raw = fetch(url, root / (name + ".json"))
+    obj = json.loads(raw)
+    stable = obj["urls"]["stable"]
+    checksum = stable["checksum"]
+    if obj["name"] != name or not re.fullmatch("[0-9a-f]{64}", checksum):
+        raise ValueError("Unexpected formula source metadata")
+    return {
+        "url": url,
+        "sha256": digest(raw),
+        "source": stable["url"],
+        "version": obj["versions"]["stable"],
+        "license": obj.get("license"),
+        "source_sha256": checksum,
+        "catalogued": source_in_catalog(
+            obj["versions"]["stable"], stable["url"], checksum
+        ),
+    }
+
+
+def runtime_record(root, name, url):
+    if name in RUNTIME_FORMULAE:
+        return formula_record(root, name, url)
+    suffix = ".csv" if name == "dotnet-diagnostics" else ".json"
+    raw = fetch(url, root / (name + suffix))
+    result = {"url": url, "sha256": digest(raw)}
+    if name == "dotnet-diagnostics":
+        if not source_in_catalog("10.0.750501", url, digest(raw)):
+            raise ValueError("Diagnostics checksum list differs from catalog")
+        return {**result, "verified": "checksum list only"}
+
+    obj = json.loads(raw)
+    if name == "pycose":
+        version = "1.1.0"
+        if obj["info"]["name"] != name or obj["info"]["version"] != version:
+            raise ValueError("Unexpected pycose release")
+        (wheel,) = [
+            a
+            for a in obj["urls"]
+            if a["filename"] == f"pycose-{version}-py3-none-any.whl" and not a["yanked"]
+        ]
+        pins = {wheel["url"]: wheel["digests"]["sha256"]}
+    elif name == "otelcol":
+        version = "0.167.0"
+        if obj["tag_name"] != "v" + version or obj["draft"] or obj["prerelease"]:
+            raise ValueError("Unexpected Collector release")
+        pins = {}
+        for arch in ARCHIVES:
+            (asset,) = [
+                a
+                for a in obj["assets"]
+                if a["name"] == f"otelcol_{version}_linux_{arch}.tar.gz"
+            ]
+            if not re.fullmatch("sha256:[0-9a-f]{64}", asset["digest"]) or not asset[
+                "browser_download_url"
+            ].endswith("/" + asset["name"]):
+                raise ValueError("Invalid Collector asset")
+            pins[asset["browser_download_url"]] = asset["digest"][7:]
+        if len(pins) != len(ARCHIVES):
+            raise ValueError("Duplicate Collector artifact")
+    else:
+        raise ValueError("Unknown runtime source")
+    for artifact, pin in pins.items():
+        if not re.fullmatch("[0-9a-f]{64}", pin) or not source_in_catalog(
+            version, artifact, pin
+        ):
+            raise ValueError("Runtime artifact differs from catalog")
+    return {**result, "artifacts": pins}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def fetch(url, path, limit=16 * 1024**2):
+    # No .curlrc, redirects to plaintext, netrc or authentication headers.
+    subprocess.run(
+        [
+            "curl",
+            "-q",
+            "--fail",
+            *(
+                [
+                    "--header",
+                    "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json",
+                ]
+                if url.startswith("https://mcr.microsoft.com/")
+                else []
+            ),
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--location",
+            "--max-redirs",
+            "3",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "180",
+            "--retry",
+            "2",
+            "--max-filesize",
+            str(limit),
+            "-o",
+            str(path),
+            url,
+        ],
+        check=True,
+        stdin=subprocess.DEVNULL,
+    )
+    if not 0 < path.stat().st_size <= limit:
+        raise ValueError(f"Unexpected metadata size for {url}")
+    return path.read_bytes()
+
+
+def keyring(root):
+    asc = root / "ubuntu.asc"
+    fetch(
+        "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x" + KEY, asc, 1024**2
+    )
+    subprocess.run(
+        [
+            "gpg",
+            "--no-options",
+            "--homedir",
+            str(root),
+            "--batch",
+            "--output",
+            str(root / "ubuntu.gpg"),
+            "--dearmor",
+            str(asc),
+        ],
+        check=True,
+    )
+
+
+def verified_release(root, path, suite):
+    proc = subprocess.run(
+        [
+            "gpgv",
+            "--homedir",
+            str(root),
+            "--keyring",
+            str(root / "ubuntu.gpg"),
+            "--status-fd",
+            "2",
+            "--output",
+            "-",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    status = proc.stderr.decode(errors="replace")
+    if not re.search(r"^\[GNUPG:\] VALIDSIG " + KEY + r" ", status, re.M):
+        raise ValueError("Release signature does not match the Ubuntu archive key")
+    body = proc.stdout.decode()
+    for field, expected in [
+        ("Suite", suite),
+        ("Codename", "noble"),
+        ("Origin", "Ubuntu"),
+    ]:
+        if re.findall(r"^" + field + r": (.+)$", body, re.M) != [expected]:
+            raise ValueError(f"Unexpected {field} for {suite}")
+
+    def date(field):
+        return email.utils.parsedate_to_datetime(
+            re.search("^" + field + ": (.+)$", body, re.M)[1]
+        )
+
+    now = dt.datetime.now(dt.timezone.utc)
+    age = now - date("Date")
+    if (
+        age < -dt.timedelta(hours=1)
+        or (suite != "noble" and age > dt.timedelta(days=7))
+        or ("Valid-Until:" in body and date("Valid-Until") <= now)
+    ):
+        raise ValueError(f"Stale or future release for {suite}")
+    return body
+
+
+def index_pin(body, rel):
+    sha = body.split("\nSHA256:\n", 1)[1].split("\nSHA512:", 1)[0]
+    rows = re.findall(
+        r"^ +([0-9a-f]{64}) +([0-9]+) +" + re.escape(rel) + r"$", sha, re.M
+    )
+    if len(rows) != 1:
+        raise ValueError(f"Missing signed hash for {rel}")
+    return rows[0][0], int(rows[0][1])
+
+
+def pocket(root, arch, suite):
+    url = f"{ARCHIVES[arch]}/dists/{suite}"
+    folder = root / arch / suite
+    folder.mkdir(parents=True)
+    release = folder / "InRelease"
+    raw = fetch(url + "/InRelease", release)
+    body = verified_release(root, release, suite)
+    info = {"release": digest(raw), "base": url, "indexes": {}}
+    for component in COMPONENTS:
+        rel = f"{component}/binary-{arch}/Packages.xz"
+        pin, size = index_pin(body, rel)
+        if not 0 < size <= 64 * 1024**2:
+            raise ValueError("Unexpected index size")
+        source = url + "/" + rel
+        if "\nAcquire-By-Hash: yes" in body:
+            source = source.rsplit("/", 1)[0] + "/by-hash/SHA256/" + pin
+        dest = folder / (component + ".xz")
+        data = fetch(source, dest, size)
+        if len(data) != size or digest(data) != pin:
+            raise ValueError(f"Invalid package index for {arch}/{suite}/{component}")
+        with lzma.open(dest, "rb") as stream:
+            count = sum(line.startswith(b"Package: ") for line in stream)
+        if not count:
+            raise ValueError("Empty package index")
+        info["indexes"][component] = {"sha256": pin, "packages": count}
+        print(f"Verified {arch} {suite} {component} ({count} records)", flush=True)
+    return info
+
+
+def base_record(root, name, url):
+    raw = fetch(url, root / (name + (".json" if name == "playwright" else ".md")))
+    if name == "playwright":
+        index = "sha256:" + digest(raw)
+        images = {
+            item["platform"]["architecture"]: item["digest"]
+            for item in json.loads(raw)["manifests"]
+            if item.get("platform", {}).get("os") == "linux"
+        }
+    else:
+        sections = raw.decode().split("\n### ")
+
+        def first_pull(text):
+            match = re.search(
+                r"^\$ docker pull [^\s@]+@(sha256:[a-f0-9]{64})$", text, re.M
+            )
+            if not match:
+                raise ValueError("Missing image digest")
+            return match[1]
+
+        index = first_pull(sections[0])
+        images = {}
+        for section in sections[1:]:
+            arch = re.search(
+                r" - linux; (amd64|arm64)(?: variant v8)?$", section.splitlines()[0]
+            )
+            if arch:
+                images[arch[1]] = first_pull(section)
+    pins = {"index": index, **{a: images[a] for a in ARCHIVES}}
+    if not all(re.fullmatch("sha256:[0-9a-f]{64}", v) for v in pins.values()):
+        raise ValueError("Invalid image digest")
+    print(name, *[f"{k}={v}" for k, v in pins.items()], flush=True)
+    catalog = (CATALOG).read_text()
+    labels = {
+        "ubuntu": ("Index", "linux/amd64", "linux/arm64/v8"),
+        "buildpack-deps": (
+            "`docker.io/library/buildpack-deps:noble` | Index",
+            "Buildpack Deps | linux/amd64",
+            "Buildpack Deps | linux/arm64/v8",
+        ),
+        "playwright": (
+            "`mcr.microsoft.com/playwright:v1.66.1-noble` | Index",
+            "Playwright | linux/amd64",
+            "Playwright | linux/arm64",
+        ),
+    }
+    lines = set(catalog.splitlines())
+    return {
+        "url": url,
+        "sha256": digest(raw),
+        "observed": pins,
+        "catalogued": all(
+            f"{label} | `{pins[key]}`" in lines
+            for label, key in zip(labels[name], ("index", "amd64", "arm64"))
+        ),
+    }
+
+
+def ecosystem(root, name, url):
+    data = fetch(url, root / name)
+    if name.endswith(".toml"):
+        import tomllib
+
+        if "rustc" not in tomllib.loads(data.decode())["pkg"]:
+            raise ValueError("Expected a Rust release manifest")
+    elif name.endswith(".index"):
+        if not data.splitlines() or any(
+            json.loads(row)["name"] != name[:-6] for row in data.splitlines()
+        ):
+            raise ValueError("Unexpected crate index")
+    else:
+        obj = json.loads(data)
+        if url.startswith("https://registry.npmjs.org/"):
+            package = obj["name"]
+            dist = obj["dist"]
+            sri = dist["integrity"]
+            if (
+                package.replace("/", "_") + ".json" != name
+                or obj["version"] != NPM[package]
+                or obj.get("deprecated")
+                or not sri.startswith("sha512-")
+            ):
+                raise ValueError("Unexpected npm record")
+            pin = base64.b64decode(sri[7:], validate=True).hex()
+            artifact = dist["tarball"]
+            if (
+                len(pin) != 128
+                or not artifact.startswith("https://registry.npmjs.org/")
+                or f"[npm SHA-512]({artifact}) `{pin}`"
+                not in (CATALOG).read_text()
+            ):
+                raise ValueError("npm tarball URL or SHA-512 differs from catalog")
+            return {
+                "url": url,
+                "sha256": digest(data),
+                "tarball": artifact,
+                "sha512": pin,
+            }
+        if name == "browser.json":
+            arches = {
+                item["platform"]["architecture"]
+                for item in obj["manifests"]
+                if item.get("platform", {}).get("os") == "linux"
+            }
+            if not {"amd64", "arm64"} <= arches:
+                raise ValueError("Incomplete browser platforms")
+    return {"url": url, "sha256": digest(data)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--plan", action="store_true", help="print sources without contacting them"
+    )
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--bases",
+        action="store_true",
+        help="report current Ubuntu, Buildpack Deps and Playwright image digests without pulling layers",
+    )
+    group.add_argument(
+        "--ecosystems",
+        action="store_true",
+        help="only fetch Rust, web and identity metadata (Python 3.11+)",
+    )
+    group.add_argument(
+        "--runtime",
+        action="store_true",
+        help="refresh diagnostic, protocol and integration sources only (use --all for Ubuntu indexes)",
+    )
+    group.add_argument(
+        "--all",
+        action="store_true",
+        help="collect all public base, archive, source and ecosystem metadata into one report (Python 3.11+)",
+    )
+    args = parser.parse_args()
+    batches = []
+    if args.bases or args.all:
+        batches.append(("bases", base_record, BASES))
+    if args.ecosystems or args.all:
+        batches.append(("ecosystems", ecosystem, ECOSYSTEMS))
+    if args.all:
+        batches.append(("formulae", formula_record, FORMULAE))
+    if args.runtime or args.all:
+        batches.append(("runtime", runtime_record, RUNTIME))
+    partial = args.bases or args.ecosystems or args.runtime
+    if args.plan:
+        for _, _, sources in batches:
+            print(*sources.values(), sep="\n")
+        if partial:
+            return
+        print("https://keyserver.ubuntu.com", KEY)
+        print(*ARCHIVES.values(), *EXTRA.values(), sep="\n")
+        return
+    if os.geteuid() == 0:
+        sys.exit("Run as your regular user.")
+    if (args.ecosystems or args.all) and sys.version_info < (3, 11):
+        sys.exit("Use Python 3.11 or newer for Rust metadata.")
+    for exe in ("curl",) if partial else ("gpg", "gpgv", "curl"):
+        if not shutil.which(exe):
+            sys.exit("Missing " + exe)
+    os.umask(0o077)
+    CACHE.mkdir(mode=0o700, exist_ok=True)
+    if (
+        CACHE.is_symlink()
+        or CACHE.stat().st_uid != os.getuid()
+        or CACHE.stat().st_mode & 0o077
+    ):
+        sys.exit("Expected a private .purple-metadata directory")
+    root = Path(
+        tempfile.mkdtemp(
+            prefix="all-"
+            if args.all
+            else "bases-"
+            if args.bases
+            else "stack-"
+            if args.ecosystems
+            else "runtime-"
+            if args.runtime
+            else "run-",
+            dir=CACHE,
+        )
+    )
+    print(f"Public metadata in {root}", flush=True)
+    report = {"ubuntu": {}, "upstream": {}, "errors": {}}
+
+    def record(name, exc):
+        report["errors"][name] = str(exc)
+        print(f"FAILED {name} {exc}", file=sys.stderr, flush=True)
+
+    for section, collect, sources in batches:
+        target = root / section if args.all else root
+        if args.all:
+            target.mkdir()
+        results = report.setdefault(section, {}) if args.all else report["upstream"]
+        print(f"Checking {len(sources)} {section} records", flush=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = {
+                pool.submit(collect, target, n, url): n for n, url in sources.items()
+            }
+            for job in concurrent.futures.as_completed(jobs):
+                name = jobs[job]
+                try:
+                    results[name] = job.result()
+                    if results[name].get("catalogued") is False:
+                        print(f"Review changed source {section}/{name}", flush=True)
+                except (
+                    OSError,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    IndexError,
+                    subprocess.SubprocessError,
+                ) as exc:
+                    record(section + "/" + name if args.all else name, exc)
+        print(f"Read {len(results)} of {len(sources)} {section} records", flush=True)
+    if partial:
+        return finish(root, report)
+    try:
+        keyring(root)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = {
+                pool.submit(pocket, root, a, s): f"{a}/{s}"
+                for a in ARCHIVES
+                for s in SUITES
+            }
+            for job in concurrent.futures.as_completed(jobs):
+                name = jobs[job]
+                try:
+                    report["ubuntu"][name] = job.result()
+                except (
+                    OSError,
+                    ValueError,
+                    subprocess.SubprocessError,
+                    IndexError,
+                    TypeError,
+                    lzma.LZMAError,
+                ) as exc:
+                    record(name, exc)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        record("ubuntu-key", exc)
+    for name, url in EXTRA.items():
+        try:
+            data = fetch(
+                url, root / (name + (".md" if name == "ubuntu-oci" else ".json"))
+            )
+            if name != "ubuntu-oci":
+                json.loads(data)
+            report["upstream"][name] = {"url": url, "sha256": digest(data)}
+            print(f"Read {name} metadata", flush=True)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            record(name, exc)
+    finish(root, report)
+
+
+def finish(root, report):
+    out = root / "report.tmp"
+    out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    out.replace(root / "report.json")
+    print(f"Report saved to {root / 'report.json'}", flush=True)
+    if report["errors"]:
+        sys.exit("Partial metadata. See report.json for failed sources.")
+    changes = [
+        name
+        for section in report.values()
+        for name, item in section.items()
+        if item.get("catalogued") is False
+    ]
+    if changes:
+        print("Review changed sources before approval: " + ", ".join(sorted(changes)))
+    print("PASS metadata collected. No images or package binaries downloaded.")
+
+
+if __name__ == "__main__":
+    main()

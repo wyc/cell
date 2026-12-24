@@ -1,0 +1,716 @@
+#!/usr/bin/env python3
+"""Qualify this checkout with synthetic data. Child output never enters the report."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+import runpy
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+VENV = Path("/opt/cell/venv/bin/python")
+PY = os.environ.get("CELL_TEST_PYTHON") or (
+    str(VENV) if VENV.is_file() else sys.executable
+)
+LIMITS = {"base": 12, "folio": 20, "purple": 20}
+PROBE = ("cell", "test", "inference", "acme", "--model", "1214")
+SMOKES = (
+    "lifecycle boundary gateway memory quota control opencode_history "
+    "worker reader export network diagnostics pilot_flow"
+).split()
+SHELL = (
+    "setup-host.sh templates/provision.sh templates/cell-check templates/cell-verify "
+    "scripts/check-pilots.sh scripts/test-linux-vm scripts/linux-lab scripts/linux-deps.sh scripts/install-linux scripts/install-linux-node scripts/check-linux"
+).split()
+
+
+class CheckFailed(Exception):
+    """Only fixed, non-sensitive reasons are allowed."""
+
+
+def inference_failure(output):
+    # The service still owns the lock decision if Acme starts after inspection.
+    # Never include child text (which can contain private details) in a report.
+    if b"cell: acme is busy." in output:
+        return "acme_busy"
+    if b"Cannot confirm that sudo I/O recording is off" in output:
+        return "recording_policy_unconfirmed"
+    if b"Sending two billable synthetic requests." not in output:
+        return "inference_setup_failed"
+    if (
+        b"Starting the isolated VM" not in output
+        and b"Using the prebooted VM" not in output
+    ):
+        return "inference_before_boot_failed"
+    if b"PASS two verified NEAR turns" in output:
+        return "inference_cleanup_failed"
+    return "inference_run_failed"
+
+
+def run(*cmd, expect=None, timeout=300, failure="command_failed"):
+    proc = subprocess.run(
+        cmd,
+        cwd=ROOT,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=timeout,
+    )
+    if proc.returncode:
+        if b"sandbox_apply" in proc.stdout or b"Operation not permitted" in proc.stdout:
+            raise CheckFailed("permission_denied")
+        if cmd == PROBE:
+            raise CheckFailed(inference_failure(proc.stdout))
+        if cmd[:3] == ("cell", "image", "prepare"):
+            for message, reason in (
+                (
+                    b"Stopped template identity or storage changed",
+                    "template_storage_changed",
+                ),
+                (b"Invalid stopped template marker", "template_marker_invalid"),
+                (b"Invalid template device", "template_marker_invalid"),
+                (
+                    b"Template storage spans different devices",
+                    "template_volume_mismatch",
+                ),
+                (b"Another template exists", "template_binding_mismatch"),
+                (b"Worker template must be stopped", "template_running"),
+                (b"Unfinished template", "template_unfinished"),
+            ):
+                if message in proc.stdout:
+                    raise CheckFailed(reason)
+        raise CheckFailed(failure)
+    if expect and expect not in proc.stdout:
+        raise CheckFailed("missing_verdict")
+    return proc.stdout
+
+
+def acme_ready(*, interactive=False):
+    while True:
+        raw = run(
+            "cell",
+            "inspect",
+            "acme",
+            "--json",
+            timeout=10,
+            failure="acme_inspect_failed",
+        )
+        state = json.loads(raw)
+        if (
+            not isinstance(state, dict)
+            or state.get("cell") != "acme"
+            or not state.get("vm")
+            or "gateway" not in state
+        ):
+            raise CheckFailed("acme_status_invalid")
+        if state.get("resize_pending"):
+            raise CheckFailed("acme_resize_pending")
+        if (
+            state["vm"] == "Stopped"
+            and state["gateway"] is None
+            and not state.get("phase")
+            and not state.get("standby")
+        ):
+            return
+        print(
+            "Acme must be stopped. Check cell inspect acme in another terminal. "
+            "Exit any active session normally. No inference probe sent.",
+            file=sys.stderr,
+        )
+        if not (interactive and sys.stdin.isatty() and sys.stderr.isatty()):
+            raise CheckFailed("acme_busy")
+        print(
+            "Press Return to recheck Acme, or type q to finish without inference.",
+            file=sys.stderr,
+            flush=True,
+        )
+        if sys.stdin.readline() != "\n":
+            raise CheckFailed("acme_busy")
+
+
+def identity(*cmd):
+    data = json.loads(run(*cmd, "--version", "--json", timeout=15))
+    if not (
+        isinstance(data, dict)
+        and re.fullmatch(
+            r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?", str(data.get("version"))
+        )
+        and re.fullmatch(r"[0-9a-f]{64}", str(data.get("runtime_sha256")))
+    ):
+        raise CheckFailed("invalid_manifest")
+    return data
+
+
+def units():
+    args = ("-B", "-m", "unittest", "discover", "-s", "tests", "-v")
+    output = run(PY, *args, timeout=600)
+    match = re.search(rb"^Ran (\d+) tests? in ", output, re.M)
+    if not match or int(match[1]) == 0:
+        raise CheckFailed("no_tests")
+    if b"OK (skipped=" in output:
+        if (
+            b"OK (skipped=1)" not in output
+            or b"test_synthetic_render) ... skipped 'Pillow and Poppler required'"
+            not in output
+        ):
+            raise CheckFailed("unverified_tests")
+        # The isolated launcher venv deliberately omits image libraries.
+        renderer = shutil.which("python3.14") or sys.executable
+        other = run(
+            renderer,
+            *args,
+            "-p",
+            "test_pilot_features.py",
+            "-k",
+            "test_synthetic_render",
+            expect=b"Ran 1 test in ",
+        )
+        if b"skipped" in other or b" ... ok" not in other:
+            raise CheckFailed("renderer_dependencies_missing")
+    return {"tests": int(match[1])}
+
+
+def metric(values, target):
+    samples = sorted(values)
+
+    def percentile(p):
+        return samples[math.ceil(len(samples) * p) - 1]
+
+    return dict(
+        samples=len(samples),
+        p50_ms=math.ceil(percentile(0.50) * 1000),
+        p95_ms=math.ceil(percentile(0.95) * 1000),
+        target_ms=int(target * 1000),
+    )
+
+
+def benchmark(name, image, samples, version, *, cold_start=None):
+    measure = runpy.run_path(str(ROOT / "tests/worker_pilot.py"))["measure"]
+    probe = secrets.token_hex(12).encode() + b"\n"
+    first = {False: [], True: []}
+    cleanup, inspection = [], []
+    for _ in range(samples):
+        for warm in (False, True):
+            if warm:
+                run("cell", "system", "warm", name)
+                start = time.monotonic()
+                reply = run("cell", "inspect", name, "--json", timeout=10)
+                inspection.append(time.monotonic() - start)
+                state = json.loads(reply)
+                if not (
+                    isinstance(state, dict)
+                    and state.get("cell") == name
+                    and state.get("vm") == "Disposable Running"
+                    and state.get("guest_version")
+                    == version
+                    == state.get("cell_version")
+                    and state.get("guest_modules_locked") is True
+                    and state.get("gateway") is None
+                    and isinstance(state.get("standby"), dict)
+                    and state["standby"].get("phase") == "ready"
+                    and state.get("workbench_family", "base") == image
+                ):
+                    raise CheckFailed("unexpected_standby")
+            timing = {}
+            ready, done = measure(
+                ["cell", "run", name, "--incognito", "--exec", "cat"],
+                probe,
+                data=probe,
+                warm=warm,
+                prepared=not warm and image != "base",
+                timing=None if warm else timing,
+            )
+            if not warm and cold_start is not None:
+                cold_start.append(dict(timing, first_output_ms=math.ceil(ready * 1000)))
+            first[warm].append(ready)
+            cleanup.append(done)
+    return dict(
+        cold=metric(first[False], LIMITS[image]),
+        warm=metric(first[True], 2),
+        cleanup=metric(cleanup, 3),
+        inspect=metric(inspection, 0.5),
+    )
+
+
+def cleanup(name):
+    # The disk scan covers the stopped named VM. Also check for a leftover clone.
+    state = json.loads(run("cell", "inspect", name, "--json"))
+    if not (
+        isinstance(state, dict)
+        and state.get("cell") == name
+        and state.get("vm") == "Stopped"
+        and state.get("gateway") is None
+        and not state.get("standby")
+    ):
+        raise CheckFailed("cleanup_unconfirmed")
+    run(
+        "cell",
+        "security",
+        "cleanup",
+        name,
+        expect=b"VM stopped. Gateway socket absent.",
+    )
+
+
+def mounted(name):
+    # Mount policy requires a canonical directory below the operator's home.
+    with tempfile.TemporaryDirectory(prefix="cell-pilot-", dir=Path.home()) as tmp:
+        folder = Path(tmp)
+        (folder / "fixture.txt").write_bytes(b"synthetic\n")
+        (folder / "fixture.txt").chmod(0o644)
+        folder.chmod(0o755)
+        run(
+            "cell",
+            "test",
+            "egress",
+            name,
+            "-m",
+            f"fixture={tmp}",
+            expect=b"PASS read-only mounts in isolated command worker",
+        )
+
+
+def standby_stop(name):
+    for mode, flags in (("normal", ()), ("forced", ("--force",))):
+        run("cell", "system", "warm", name, failure=f"{mode}_warm_failed")
+        run(
+            "cell",
+            "stop",
+            name,
+            *flags,
+            expect=b"stopped.",
+            failure=f"{mode}_stop_failed",
+        )
+
+
+def deliverable(name, template):
+    # Exercise the public template path on a pilot whose generation we own.
+    # The test suite covers first creation with a temporary service directory.
+    saved = run(
+        "cell",
+        "run",
+        name,
+        "-t",
+        template,
+        "--exec",
+        "bash",
+        "-c",
+        "printf 'synthetic report\\n' > /home/agent/out/report.md",
+        failure="template_run_failed",
+    )
+    # Outbox browsing requires a human terminal. Match the encrypted export
+    # to this completed run before exercising explicit plaintext retrieval.
+    sessions = re.findall(
+        rb"^Encrypted outbox saved for session ([a-f0-9]{32})\. 1 file\.", saved, re.M
+    )
+    if len(sessions) != 1:
+        raise CheckFailed("outbox_unconfirmed")
+    result = run(
+        "cell",
+        "data",
+        "export",
+        name,
+        "--deliverables-only",
+        failure="export_failed",
+    )
+    rows = [json.loads(line) for line in result.splitlines() if line.startswith(b"{")]
+    if (
+        len(rows) != 1
+        or not isinstance(rows[0], dict)
+        or any(
+            type(rows[0].get(k)) is not type(v) or rows[0][k] != v
+            for k, v in {
+                "schema_version": 2,
+                "cell": name,
+                "session": sessions[0].decode("ascii"),
+                "file_count": 1,
+                "total_bytes": len(b"synthetic report\n"),
+                "symlinks": 0,
+                "trace_lines": 0,
+                "trace_bytes": 0,
+                "audit_lines": 0,
+                "audit_bytes": 0,
+                "scope": "deliverables",
+            }.items()
+        )
+    ):
+        raise CheckFailed("unexpected_export")
+    plaintext(name, sessions[0].decode("ascii"))
+
+
+def plaintext(name, session):
+    with tempfile.TemporaryDirectory() as temp:
+        dest = Path(temp).resolve() / "results"
+        # The one-name workflow must select this run without a workspace or ID.
+        selected = dest.with_name("selected.md")
+        run(
+            "cell",
+            "export",
+            name,
+            "report.md",
+            str(selected),
+            "--yes",
+            failure="file_export_failed",
+        )
+        if (
+            selected.is_symlink()
+            or not selected.is_file()
+            or selected.stat().st_mode & 0o777 != 0o600
+            or selected.read_bytes() != b"synthetic report\n"
+        ):
+            raise CheckFailed("unexpected_file_export")
+        run(
+            "cell",
+            "export",
+            name,
+            "--session",
+            session,
+            "--yes",
+            str(dest),
+            failure="plain_export_failed",
+        )
+        report = dest / "report.md"
+        if (
+            dest.is_symlink()
+            or not dest.is_dir()
+            or list(dest.iterdir()) != [report]
+            or report.is_symlink()
+            or not report.is_file()
+            or dest.stat().st_mode & 0o777 != 0o700
+            or report.stat().st_mode & 0o777 != 0o600
+            or report.read_bytes() != b"synthetic report\n"
+        ):
+            raise CheckFailed("unexpected_plain_export")
+
+
+class Qualification:
+    def __init__(self):
+        self.checks = {}
+        self.source = None
+
+    def check(self, label, action, *, enabled=True):
+        if not enabled:
+            self.checks[label] = dict(status="skipped", reason="not_requested")
+            return False
+        print(f"Checking {label}…", file=sys.stderr, flush=True)
+        start = time.monotonic()
+        entry = self.checks[label] = {}
+        try:
+            result = action()
+            if isinstance(result, dict):
+                entry.update(result)
+            entry["status"] = "passed"
+            if "metrics" in entry and any(
+                v["p95_ms"] > v["target_ms"] for v in entry["metrics"].values()
+            ):
+                entry.update(status="failed", reason="timing_target")
+        except CheckFailed as err:
+            blocked = str(err) in (
+                "permission_denied",
+                "acme_busy",
+                "acme_inspect_failed",
+                "acme_status_invalid",
+                "acme_resize_pending",
+                "recording_policy_unconfirmed",
+                "unverified_tests",
+                "renderer_dependencies_missing",
+            )
+            entry.update(status="unverified" if blocked else "failed", reason=str(err))
+        except (subprocess.TimeoutExpired, TimeoutError):
+            entry.update(status="failed", reason="timeout")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            entry.update(status="failed", reason="execution_error")
+        entry["elapsed_ms"] = round(1000 * (time.monotonic() - start))
+        if entry["status"] != "passed":
+            print(f"  {entry['reason']}", file=sys.stderr)
+        return entry["status"] == "passed"
+
+    def offline(self):
+        def source():
+            self.source = identity(PY, "-IB", "bin/cell")
+
+        self.check("source", source)
+        self.check("shell", lambda: [run("bash", "-n", path) for path in SHELL])
+        self.check("units", units)
+        self.check("bundles", lambda: run("npm", "--prefix", "model", "run", "check"))
+        self.check("model", lambda: run("npm", "--prefix", "model", "test"))
+        for name in SMOKES:
+            self.check(
+                "smoke." + name, lambda: run(PY, "-IB", f"tests/{name}_smoke.py")
+            )
+
+    def installed(self):
+        if not self.source:
+            raise CheckFailed("missing_source")
+        if identity("cell") != self.source:
+            if self.checks.get("installed", {}).get("status") == "passed":
+                raise CheckFailed("installed_runtime_changed")
+            raise CheckFailed("installed_runtime_mismatch")
+        if identity(PY, "-IB", "bin/cell") != self.source:
+            raise CheckFailed("checkout_changed")
+
+    def performance(self, name, image, samples):
+        cold_start = []
+        metrics = benchmark(
+            name, image, samples, self.source["version"], cold_start=cold_start
+        )
+        if any(s.get("verification") == "after_ssh" for s in cold_start):
+            print(
+                f"  {image} verified after SSH. See docs/MANAGEMENT.md for template refresh.",
+                file=sys.stderr,
+            )
+        return dict(metrics=metrics, cold_start=cold_start)
+
+    def pilots(self, samples):
+        created = []
+        try:
+            self.exercise_pilots(samples, created)
+        finally:
+            for image, name, generation in reversed(created):
+                if not self.check(
+                    image + ".erase",
+                    lambda: run(
+                        "cell",
+                        "delete",
+                        name,
+                        "--confirm",
+                        generation,
+                        expect=b"Removed local cell generation. No new archive created.",
+                    ),
+                ):
+                    print(
+                        f"Erasure unconfirmed. Review with cell delete {name} --dry-run",
+                        file=sys.stderr,
+                    )
+        self.check("recheck_install", self.installed)
+
+    def exercise_pilots(self, samples, created):
+        suffix = secrets.token_hex(4)
+        pilots = {}
+        for letter, image in zip("abc", LIMITS):
+            name = f"pilot-{letter}-{suffix}"
+            print(f"Creating temporary pilot {name}", file=sys.stderr)
+
+            def create():
+                reply = run(
+                    "cell",
+                    "new",
+                    name,
+                    "--days",
+                    "1",
+                    "--image",
+                    image,
+                    "--print-generation",
+                    timeout=1200,
+                )
+                # Provisioning output can precede the final line on first use.
+                token = reply.rstrip().split(b"\n")[-1]
+                if not re.fullmatch(rb"[a-f0-9]{32}", token):
+                    raise CheckFailed("missing_generation")
+                created.append((image, name, token.decode("ascii")))
+
+            if not self.check(image + ".create", create):
+                print(
+                    f"Creation unconfirmed. Inspect {name} before manual cleanup.",
+                    file=sys.stderr,
+                )
+                continue
+            pilots[image] = name
+            prepared = image == "base" or self.check(
+                image + ".prepare",
+                lambda: run(
+                    "cell",
+                    "image",
+                    "prepare",
+                    name,
+                    timeout=600,
+                    failure="template_prepare_failed",
+                ),
+            )
+            for label, args, verdict in (
+                ("policy", ("security", "network", name), b"Lima configuration pass"),
+                ("egress", ("test", "egress", name), b"PASS workspace unmounted"),
+                ("privacy", ("test", "privacy", name), b"PASS normal exit."),
+                (
+                    "interrupt",
+                    ("test", "privacy", name, "--interrupt"),
+                    b"PASS forced interruption.",
+                ),
+                ("network", ("test", "network", name), b"PASS host listener"),
+            ):
+                self.check(
+                    image + "." + label,
+                    lambda: run("cell", *args, expect=verdict, timeout=600),
+                )
+            if image != "base" and "base" in pilots:
+                self.check(
+                    image + ".isolation",
+                    lambda: run(
+                        "cell",
+                        "test",
+                        "isolation",
+                        pilots["base"],
+                        name,
+                        expect=b"PASS simultaneous tools",
+                        timeout=600,
+                    ),
+                )
+            if image == "folio":
+                self.check("folio.mount", lambda: mounted(name))
+            if image == "base":
+                self.check("base.stop", lambda: standby_stop(name))
+                self.check(
+                    "base.continuity",
+                    lambda: run(
+                        PY,
+                        "-IB",
+                        "tests/worker_pilot.py",
+                        name,
+                        timeout=1200,
+                        expect=b"PASS immediate handoff",
+                    ),
+                )
+            template = "acme" if image == "base" else image
+            self.check(image + ".export", lambda: deliverable(name, template))
+            if prepared:
+                self.check(
+                    image + ".performance",
+                    lambda: self.performance(name, image, samples),
+                )
+            else:
+                self.checks[image + ".performance"] = dict(
+                    status="unverified", reason="no_template"
+                )
+            self.check(image + ".cleanup", lambda: cleanup(name))
+
+    def passed(self):
+        return bool(self.checks) and all(
+            r["status"] == "passed" for r in self.checks.values()
+        )
+
+    def inference(self):
+        # If a session began during the pilots, let an operator finish it
+        # without repeating the suite. Never retry a submitted request.
+        acme_ready(interactive=True)
+        self.installed()
+        run(*PROBE, expect=b"PASS two verified NEAR turns", timeout=600)
+
+    def execute(self, args):
+        self.offline()
+        if not args.vm:
+            for label in ("installed", "vm"):
+                self.check(label, None, enabled=False)
+        elif sys.platform != "darwin" or not self.passed():
+            self.checks["vm"] = dict(
+                status="unverified", reason="requires_macos_and_offline_pass"
+            )
+        elif self.check("installed", self.installed):
+            if args.inference and not self.check("inference_preflight", acme_ready):
+                self.checks["vm"] = dict(
+                    status="unverified", reason="requires_inference_preflight"
+                )
+            else:
+                if args.inference:
+                    print(
+                        "Keep Acme stopped until the inference check finishes.",
+                        file=sys.stderr,
+                    )
+                self.pilots(args.samples)
+                self.checks["vm"] = dict(status="passed" if self.passed() else "failed")
+        else:
+            self.checks["vm"] = dict(
+                status="unverified", reason="requires_matching_install"
+            )
+        if args.inference and not self.passed():
+            self.checks["inference"] = dict(
+                status="unverified", reason="requires_vm_pass"
+            )
+        else:
+            self.check("inference", self.inference, enabled=args.inference)
+        if args.inference and self.checks["inference"]["status"] == "passed":
+            self.check("post_inference_install", self.installed)
+        return dict(
+            schema=1,
+            version=(self.source or {}).get("version"),
+            runtime_sha256=(self.source or {}).get("runtime_sha256"),
+            platform=sys.platform,
+            arch=platform.machine(),
+            finished=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            qualified=self.passed(),
+            checks=self.checks,
+        )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--vm",
+        action="store_true",
+        help="create one-day macOS pilots and run VM checks",
+    )
+    parser.add_argument(
+        "--inference",
+        action="store_true",
+        help="also send two billable synthetic turns through Acme",
+    )
+    parser.add_argument(
+        "--samples",
+        type=int,
+        default=3,
+        help="cold and warm measurements per image (3 to 30)",
+    )
+    parser.add_argument(
+        "--report", type=Path, help="also write a new private JSON file"
+    )
+    args = parser.parse_args(argv)
+    if args.inference and not args.vm:
+        parser.error("--inference requires --vm")
+    if not 3 <= args.samples <= 30:
+        parser.error("--samples must be 3 to 30")
+    if args.report and os.path.lexists(args.report):
+        parser.error("choose a new report path")
+    report = Qualification().execute(args)
+    data = json.dumps(report, sort_keys=True, indent=2) + "\n"
+    print(data, end="")
+    if args.report:
+        with os.fdopen(
+            os.open(args.report, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w"
+        ) as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+    bad = any(
+        r["status"] in ("failed", "unverified") for r in report["checks"].values()
+    )
+    if any(r["status"] == "failed" for r in report["checks"].values()):
+        verdict = "Failed"
+    elif bad:
+        verdict = "Incomplete. Required checks could not run."
+    elif report["qualified"]:
+        verdict = "Qualified"
+    else:
+        verdict = "Requested checks passed. Live evidence incomplete."
+    print(verdict, file=sys.stderr)
+    return int(bad)
+
+
+if __name__ == "__main__":
+
+    def terminate(signum, frame):
+        # Unwind the pilot cleanup block on terminal closure or termination.
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGHUP, terminate)
+    signal.signal(signal.SIGTERM, terminate)
+    sys.exit(main())

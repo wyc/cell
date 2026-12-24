@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Run on an installed native Linux x86_64 host with KVM and a stopped local Qwen cell."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+
+
+def host():
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        raise ValueError("Requires Linux x86_64. Run on the target host.")
+    if not stat.S_ISCHR(Path("/dev/kvm").stat().st_mode):
+        raise ValueError("KVM device required")
+    if os.geteuid() == 0:
+        raise ValueError("Run as the Cell operator, without sudo.")
+
+
+def checks(name):
+    return [
+        ("doctor", ["system", "doctor"], None),
+        ("local-runtime", ["model", "ls", "--test"], b"PASS local Qwen tool call"),
+        (
+            "kvm-network-storage-interruption",
+            ["test", "vm"],
+            b"PASS Linux VM checks. Disposable clone removed.",
+        ),
+        ("worker-teardown", ["test", "egress", name], b"PASS workspace unmounted"),
+        (
+            "local-inference",
+            ["test", "inference", name, "--local-only"],
+            b"PASS two local Qwen turns, JSON and streaming.",
+        ),
+        ("postflight", ["system", "status", "--json"], None),
+    ]
+
+
+def run(cell, name, report):
+    def call(*args):
+        result = subprocess.run(
+            [cell, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=2400
+        )
+        if result.returncode:
+            raise ValueError(f"Cell exited with code {result.returncode}")
+        return result
+
+    def stopped(raw):
+        rows = [row for row in json.loads(raw) if row.get("name") == name]
+        if (
+            len(rows) != 1
+            or rows[0].get("vm") != "Stopped"
+            or rows[0].get("active")
+            or rows[0].get("error")
+        ):
+            raise ValueError("Expected exactly one stopped cell and no disposable VM")
+
+    report["stage"] = "preflight"
+    stamp = json.loads(call("--version", "--json").stdout)
+    if not re.fullmatch(
+        r"\d+\.\d+\.\d+(?:-rc\.[1-9]\d{0,2})?", stamp["version"]
+    ) or not re.fullmatch("[a-f0-9]{64}", stamp["runtime_sha256"]):
+        raise ValueError("Invalid launcher identity")
+    report.update(version=stamp["version"], runtime=stamp["runtime_sha256"])
+    if (
+        json.loads(call("config", "show", name, "--json").stdout)["model"]
+        != "local/qwen"
+    ):
+        raise ValueError("Select a local Qwen cell. Hosted inference is excluded.")
+    stopped(call("system", "status", "--json").stdout)
+    for stage, args, expect in checks(name):
+        report["stage"] = stage
+        print("Checking " + stage + "…", file=sys.stderr, flush=True)
+        start = time.monotonic()
+        result = call(*args)
+        if expect and expect not in result.stdout + result.stderr:
+            raise ValueError("Required completion marker missing")
+        if stage == "postflight":
+            stopped(result.stdout)
+            if (
+                json.loads(call("--version", "--json").stdout)["runtime_sha256"]
+                != report["runtime"]
+            ):
+                raise ValueError("Runtime changed during validation")
+        report["passed"][stage] = round(time.monotonic() - start, 2)
+    report.update(stage="complete", ok=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("name", help="existing stopped cell configured for local/qwen")
+    args = p.parse_args()
+    report = {
+        "format": "cell-linux-pilot-v1",
+        "ok": False,
+        "stage": "host",
+        "passed": {},
+    }
+    try:
+        host()
+        exe = shutil.which("cell")
+        if (
+            not exe
+            or not os.path.isabs(exe)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}", args.name)
+        ):
+            raise ValueError("Select an installed Cell launcher and a valid cell name")
+        run(exe, args.name, report)
+    except (
+        ValueError,
+        TypeError,
+        OSError,
+        KeyError,
+        subprocess.TimeoutExpired,
+        KeyboardInterrupt,
+    ) as exc:
+        print("Validation stopped during " + report["stage"] + ".", file=sys.stderr)
+        if type(exc) is ValueError:
+            print(str(exc), file=sys.stderr)
+    print(json.dumps(report, sort_keys=True))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,50 @@
+"""Read only installed template markers and file metadata. Never open VM disks."""
+
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, "/opt/cell/bin")
+import cell_seed
+import cell_workbench
+from cell_store import read
+
+HOME = Path("/opt/cell")
+TEMPLATES = HOME / "share/cells/templates"
+
+
+def inspect(family):
+    path = HOME / "lima" / ("cellimg-" + family)
+    saved = json.loads(read(cell_seed.marker(path), 4096))
+    current = cell_seed.snapshot(path)
+    changes = {}
+    for name, actual in current.items():
+        expected = saved["storage"][name]
+        if actual == expected:
+            continue
+        if actual is None or expected is None or len(actual) != len(expected):
+            changes[name] = ["layout"]
+            continue
+        labels = ("device", "inode", "size", "mtime")
+        changes[name] = [
+            label for label, x, y in zip(labels, expected, actual) if x != y
+        ]
+    try:
+        key, device = cell_seed.loaded(path)
+    except ValueError:
+        return "storage rejected", changes
+    # Match the qualifier's new --image pilot, independent of any project
+    # called "purple" or "folio". Do not open any existing project config.
+    config = dict(
+        workbench=cell_workbench.cached_image(HOME, TEMPLATES, family),
+        workbench_slot=True,
+    )
+    expected = cell_seed.binding(HOME, "cell-base-workspace-v3", config, device=device)
+    return "storage accepted", changes, "matches release pilot", expected == key
+
+
+for family in ("folio", "purple"):
+    try:
+        print(family, inspect(family))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(family, type(exc).__name__)

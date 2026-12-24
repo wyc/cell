@@ -1,0 +1,156 @@
+#!/opt/cell/venv/bin/python -IB
+"""Operator recovery of Purple's current report, independent of inference."""
+
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+from cell_reader import extract, review
+from cell_store import directory_secret, report_names
+
+# No session guessing or selecting a previous outbox. Identify the active
+# worker by the mounted work directory. Pin its directories before dropping
+# guest privileges. Only then open the single requested basename.
+GUEST = r"""
+import hashlib, os, pwd, stat, sys
+from pathlib import Path
+
+def print_report(out, work, uid):
+    for folder in (out, work):
+        try:
+            fd = os.open("report.md", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+        except FileNotFoundError:
+            continue
+        with os.fdopen(fd, "rb") as stream:
+            s = os.fstat(fd)
+            if (not stat.S_ISREG(s.st_mode) or s.st_uid != uid or s.st_nlink != 1
+                or s.st_mode & 0o7111 or not 0 < s.st_size <= 8388608):
+                sys.exit(73)
+            data = stream.read(s.st_size + 1)
+            after = os.fstat(fd)
+            if len(data) != s.st_size or s.st_ctime_ns != after.st_ctime_ns:
+                sys.exit(73)
+        sys.stdout.buffer.write(hashlib.sha256(data).digest() + data)
+        return
+    sys.exit(72)
+
+def active_out(work, uid):
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if proc.stat().st_uid != uid:
+                continue
+            home = proc / "root/home/agent"
+            if not os.path.samestat((home / "work").stat(), os.fstat(work)):
+                continue
+            fd = os.open(home / "out", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if os.fstat(fd).st_uid == uid:
+            return fd
+        os.close(fd)
+    sys.exit(71)
+
+if __name__ == "__main__":
+    if os.path.lexists("/run/workspace/out"):
+        sys.exit(74)
+    agent = pwd.getpwnam("agent")
+    work = os.open("/run/workspace/work", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    out = active_out(work, agent.pw_uid)
+    os.setgroups([])
+    os.setgid(agent.pw_gid)
+    os.setuid(agent.pw_uid)
+    print_report(out, work, agent.pw_uid)
+"""
+
+# Run this fixed filter with the installed service modules. No service keys,
+# marker list, guest filenames or shell diagnostics cross into the output.
+SERVICE = r"""
+import os, subprocess, sys, signal
+sys.path.insert(0, "/opt/cell/bin")
+from cell_store import read, scan
+signal.alarm(40)
+markers = [bytes.fromhex(x) for x in read("/opt/cell/keys/markers", 1048576).decode().splitlines() if x]
+cmd = ["/opt/homebrew/bin/limactl", "shell", "--start=false", "--tty=false",
+       "cell-purple", "--", "sudo", "-n", "/usr/bin/python3", "-IB", "-"]
+with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+    data = proc.stdout.read(8388641)
+    if len(data) > 8388640:
+        proc.kill()
+        sys.exit(73)
+    status = proc.wait()
+    if status:
+        sys.exit(status)
+try:
+    scan(data[32:], markers)
+except ValueError:
+    sys.exit(73)
+sys.stdout.buffer.write(data)
+"""
+
+
+def publish(home, frame):
+    digest, blob = frame[:32], frame[32:]
+    name = "report.md"
+    report_names([name])
+    if (
+        not blob
+        or hashlib.sha256(blob).digest() != digest
+        or review(name, "file", 0o600, blob)[0] != "text"
+        or directory_secret(blob)
+    ):
+        raise ValueError("Report failed transfer or text checks. Nothing published.")
+    folder = Path(tempfile.mkdtemp(prefix="Purple-recovery-", dir=home))
+    extract(folder, name, blob, False)
+    target = folder / name
+    if target.read_bytes() != blob:
+        raise ValueError("Could not verify the saved file.")
+    return target
+
+
+def main():
+    if len(sys.argv) != 1 or os.getuid() == 0:
+        sys.exit("Run ./scripts/rescue-report as the Mac operator without sudo.")
+    os.umask(0o077)
+    result = subprocess.run(
+        [
+            "/usr/bin/sudo",
+            "-u",
+            "cell",
+            "/usr/bin/env",
+            "-i",
+            "HOME=/opt/cell/home",
+            "LIMA_HOME=/opt/cell/lima",
+            "PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "/opt/cell/venv/bin/python",
+            "-IBc",
+            SERVICE,
+        ],
+        input=GUEST.encode(),
+        stdout=subprocess.PIPE,
+    )
+    if result.returncode:
+        sys.exit(
+            {
+                71: "No active Purple command worker found.",
+                72: "No report.md at the top of the active outbox or work directory.",
+                73: "Report changed or failed safety checks. Nothing published.",
+                74: "Live recovery is only available in normal work sessions.",
+            }.get(
+                result.returncode,
+                "Could not read the active Purple report. Keep the session open.",
+            )
+        )
+    target = publish(Path.home(), result.stdout)
+    print("Saved and verified the live file copy at", target)
+    print("This snapshot has no inference attestation. Purple remains open.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError):
+        sys.exit("Could not safely publish report.md. Keep the session open.")

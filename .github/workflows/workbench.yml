@@ -1,0 +1,39 @@
+name: Workbench preview
+on:
+  pull_request:
+    paths:
+      - 'images/**'
+      - 'scripts/*purple*'
+      - 'tests/test_purple*.py'
+      - 'tests/test_folio*.py'
+      - 'scripts/*folio*'
+      - 'Makefile'
+      - '.github/workflows/workbench.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: make test-workbench test-folio
+  reproduce:
+    if: github.event_name == 'workflow_dispatch'
+    needs: offline-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: ./scripts/build-purple --fetch-only
+      - run: |
+          make build-tools
+          jq -S .indexes .purple-build/latest.json > first.json
+          make build-tools
+          jq -S .indexes .purple-build/latest.json > second.json
+          cmp first.json second.json
+          make verify

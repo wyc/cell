@@ -1,0 +1,43 @@
+#!/bin/bash
+# Only used on the clean boot after provisioning, before publishing the base.
+set -euo pipefail
+echo 'Checking the firewall and local resolver'
+systemctl is-active --quiet nftables
+systemctl is-active --quiet dnsmasq
+# Read the complete kernel response before checking it. A short-reading grep
+# under pipefail can mask nft's status, and human-readable output can vary.
+python3 -IB - <<'PY'
+import json
+import subprocess
+import sys
+
+result = subprocess.run(
+    ["nft", "-j", "list", "chain", "inet", "cell", "out"],
+    stdout=subprocess.PIPE,
+    timeout=10,
+)
+if result.returncode:
+    sys.exit(f"Firewall check failed. nft could not read inet cell out (status {result.returncode}).")
+try:
+    entries = json.loads(result.stdout)["nftables"]
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise ValueError
+    chains = [e["chain"] for e in entries if "chain" in e]
+except (ValueError, TypeError, KeyError):
+    sys.exit("Firewall check failed. Invalid nft JSON for inet cell out.")
+if len(chains) != 1 or not isinstance(chains[0], dict):
+    sys.exit("Firewall check failed. Expected one live chain for inet cell out.")
+chain = chains[0]
+expected = dict(family="inet", table="cell", name="out", type="filter",
+                hook="output", prio=0, policy="drop")
+for key, value in expected.items():
+    actual = chain.get(key)
+    if type(actual) is not type(value) or actual != value:
+        sys.exit(f"Firewall check failed. inet cell out {key} expected {value!r}, observed {ascii(actual)[:80]}.")
+print("PASS inet cell out, output filter with priority 0 and policy drop")
+PY
+test -x /opt/runtime/bin/opencode
+python3 -I -c 'from os import setns, unshare, CLONE_NEWNET'
+echo 'Checking the isolated workspace and offline OpenCode response'
+timeout -k 5 135 /usr/local/sbin/workspace verify
+touch /etc/cell-isolated /etc/cell-workspace-v3

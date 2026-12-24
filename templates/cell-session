@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+# Run these checks after dropping privileges and before reading user state.
+test "$(id -un)" = agent
+test "$(uname -n)" = workspace
+test "$(ls /home)" = agent
+test "$(cut -d: -f1 /etc/passwd | xargs)" = "root agent"
+test "$(cat /proc/1/comm)" = tini
+for path in /usr /opt; do
+  test -x "$path" && test ! -w "$path" || exit 1
+done
+test -x /opt/runtime/bin/opencode
+for path in /sys /mnt /usr/local; do test ! -e "$path"; done
+test -z "$(cat /proc/cmdline)"
+test "$(cat /proc/sys/kernel/modules_disabled)" = 1
+grep -qx '' /proc/sys/kernel/modprobe
+test -d /input
+test ! -w /input
+awk '$5 == "/input" && $6 ~ /^ro(,|$)/ {found=1} END {exit !found}' /proc/self/mountinfo
+test "$(ulimit -c)" = 0
+test "$PWD" = /home/agent/work
+test -w /home/agent/work
+for path in /home/agent /home/agent/work /home/agent/out /input /tmp /dev/shm; do
+  awk -v target="$path" '$5 == target && $(NF-2) == "tmpfs" {ok=1} END {exit !ok}' /proc/self/mountinfo
+done
+if test -e /history; then
+  test -f /history
+  test ! -w /history
+  awk '$5 == "/history" && $6 ~ /^ro(,|$)/ && $(NF-2) == "tmpfs" {ok=1} END {exit !ok}' /proc/self/mountinfo
+fi
+test -w /tmp
+test -w /dev/shm
+for field in CapInh CapPrm CapEff CapBnd CapAmb; do
+  grep -Eq "^$field:[[:space:]]+0+$" /proc/self/status
+done
+grep -Eq '^Seccomp:[[:space:]]+2$' /proc/self/status
+grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
+awk 'NR > 2 {if ($1 != "lo:") exit 1; seen++} END {if (seen != 1) exit 1}' /proc/net/dev
+umask 077
+test -w /home/agent
+test -w /home/agent/out
+test -z "$(ls -A /home/agent/out)"
+test ! -w /home/agent/AGENTS.md
+test ! -w /opt/runtime/bin/opencode
+test ! -e /start
+test ! -e /home/agent/.config
+test -z "${HTTPS_PROXY:-}${https_proxy:-}${NODE_EXTRA_CA_CERTS:-}"
+case "$1" in
+  test) exec /network-test ;;
+  verify) exec /opt/runtime/bin/opencode --version ;;
+  preflight) exit 0 ;;
+  *) exit 1 ;;
+esac

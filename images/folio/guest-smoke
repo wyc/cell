@@ -1,0 +1,49 @@
+#!/bin/bash
+# Runs only inside the temporary lab in private network, mount and PID namespaces.
+set -euo pipefail
+umask 022
+cd /tmp
+mount --make-rprivate /
+root=$(mktemp -d)
+chmod 755 "$root"
+for digest in "$@"; do
+  [[ $digest =~ ^[0-9a-f]{64}$ ]]
+  echo "$digest  $digest" | sha256sum -c -
+  tar -xf "$digest" -C "$root" --no-same-owner --no-same-permissions
+done
+mount --bind "$root" "$root"
+for name in null zero random urandom; do
+  touch "$root/dev/$name"
+  mount --bind "/dev/$name" "$root/dev/$name"
+done
+mount -t tmpfs -o nodev,nosuid,noexec,size=384m,mode=1777 tmpfs "$root/tmp"
+for name in work out; do
+  mount -t tmpfs -o nodev,nosuid,size=32m,mode=0700,uid=1000,gid=1000 tmpfs "$root/home/agent/$name"
+done
+mount -o remount,bind,ro,nosuid "$root"
+# Only the guest shell expands the commands inside the chroot.
+# shellcheck disable=SC2016
+env -i PATH=/usr/bin:/bin HOME=/home/agent LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+  FONTCONFIG_FILE=/usr/share/folio/fonts.conf TEXMFCNF=/usr/share/folio TESSDATA_PREFIX=/usr/share/folio/tessdata \
+  MATPLOTLIBRC=/usr/share/matplotlib/mpl-data/matplotlibrc \
+  MPLBACKEND=Agg MPLCONFIGDIR=/tmp/matplotlib OMP_THREAD_LIMIT=1 GHCRTS=-N1 NODE_PATH=/usr/share/nodejs \
+  /usr/sbin/chroot "$root" /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups \
+  --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
+  /usr/bin/tini -g -s -- /bin/bash --norc --noprofile -euc '
+    cd /home/agent/work
+    test "$(id -u)" = 1000
+    test ! -e /proc/self
+    test ! -e /opt/runtime
+    test ! -e /var/run/docker.sock
+    test ! -w /usr/bin
+    test -w /home/agent/out
+    python3 -IB -c "import json,hashlib,ssl,sqlite3,ctypes,selectors,socket,subprocess,tarfile; assert socket.if_nameindex() == [(1, \"lo\")]"
+    echo 42 | jq -e ". == 42" >/dev/null
+    echo fixture > sample
+    rg -q fixture sample
+    tar -cf example.tar sample
+    find . -name sample | mawk "END {exit NR != 1}"
+    echo "PASS core worker tools"
+    folio-check
+  '
+umount -R "$root"

@@ -1,0 +1,273 @@
+{
+  "architectures": {
+    "amd64": {
+      "nightly": {
+        "cargo-nightly": {
+          "sha256": "05d145dd7710fa331043c2ae6e4a3bb07d381f013504e4515a3ae0fc37514a84",
+          "size": 11827644,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/cargo-nightly-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "0.103.0-nightly (7eba9fe95 2026-12-11)"
+        },
+        "miri-preview-nightly": {
+          "sha256": "cdb8c092f5e28b6ff0997a6c17beb1d52cb787562b3a39e071097b0d0200dc93",
+          "size": 2993672,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/miri-nightly-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "0.1.0-nightly"
+        },
+        "rust-src-nightly": {
+          "sha256": "991f5d167d94f3a1a4fa4bc71477a19ea6c44eb5c15402f0e703b9cc875a7c67",
+          "size": 6146396,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/rust-src-nightly.tar.xz",
+          "version": "1.102.0-nightly (995a63205 2026-12-14)"
+        },
+        "rust-std-nightly": {
+          "sha256": "7d4fa485b33961ea9c6bcdf1a22d9959abdb72c8e9544719b0a9aacbfbc96c29",
+          "size": 31944216,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/rust-std-nightly-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "1.102.0-nightly (995a63205 2026-12-14)"
+        },
+        "rustc-nightly": {
+          "sha256": "93d2de0843731f2c8b37721a8b92dfe4b6ea42a75c3c24f8f50155ab84caacdd",
+          "size": 84633320,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/rustc-nightly-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "1.102.0-nightly (995a63205 2026-12-14)"
+        }
+      },
+      "rust": {
+        "cargo": {
+          "sha256": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638",
+          "size": 10932160,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "0.101.0 (3acc79c0c 2026-11-05)"
+        },
+        "clippy-preview": {
+          "sha256": "b52b5e99cefde12a46f861c39f335a4fc441e5c56bddf1f4884536ebf29a6fd7",
+          "size": 5352208,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "0.1.100"
+        },
+        "llvm-tools-preview": {
+          "sha256": "0b5daa0ac9606041741552495a5bd8824623afe723a05d7f5deb657264c696bd",
+          "size": 41018148,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/llvm-tools-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "1.100.1 (20ddd0171 2026-11-25)"
+        },
+        "rust-analyzer-preview": {
+          "sha256": "ccabb1ce7b77e7522f8ff857182630d3c2a459405b31a01dcb2541e8042d41b5",
+          "size": 9547184,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rust-analyzer-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "0.0.0"
+        },
+        "rust-std": {
+          "sha256": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+          "size": 31378852,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "1.100.1 (20ddd0171 2026-11-25)"
+        },
+        "rust-std-wasm32": {
+          "sha256": "8021de8ffd8f11cd1f745fc9ea3cb3f48f6f4de453684aea7fd6e6d75c37a1f1",
+          "size": 23004348,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-wasm32-unknown-unknown.tar.xz",
+          "version": "1.100.1 (20ddd0171 2026-11-25)"
+        },
+        "rustc": {
+          "sha256": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+          "size": 84930740,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "1.100.1 (20ddd0171 2026-11-25)"
+        },
+        "rustfmt-preview": {
+          "sha256": "26c96dbf9253c9be9c340233d91ca9e385095335fd8a97a2698373e188620461",
+          "size": 2524940,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "version": "1.11.0"
+        }
+      },
+      "tools": {
+        "cosign": {
+          "sha256": "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe",
+          "size": 147611357,
+          "url": "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64",
+          "version": "3.1.7"
+        },
+        "gh": {
+          "sha256": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
+          "size": 15257291,
+          "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz",
+          "version": "2.108.0"
+        },
+        "make": {
+          "sha256": "1fe6a815b56c7b6e9ce4086a363f09444bbd0a0d30e230c453d0b78e44b57a99",
+          "size": 179752,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/make-dfsg/make_4.3-4.1build2_amd64.deb",
+          "version": "4.3-4.1build2"
+        },
+        "ninja-build": {
+          "sha256": "6a17f76a0f75586f1292f6c61a9b07fd0dec963baf6a102b17673f601c6b323a",
+          "size": 128926,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/universe/n/ninja-build/ninja-build_1.11.1-2_amd64.deb",
+          "version": "1.11.1-2"
+        },
+        "openssl": {
+          "sha256": "613feb6d98ad1d1b11738063dd075c4d1695295f4fe62e6b28ea020bedb534cd",
+          "size": 1002200,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.18_amd64.deb",
+          "version": "3.0.13-0ubuntu3.18"
+        },
+        "python3-cbor2": {
+          "sha256": "1a645910b77631447df9477e565286a2b72c9b129f8e5bccad00974695b37b56",
+          "size": 58028,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cbor2/python3-cbor2_5.6.2-1build1_amd64.deb",
+          "version": "5.6.2-1build1"
+        },
+        "sqlite3": {
+          "sha256": "43a01e0e48a0bf999c608dacfe45470ae20b5460b07dd090ddc9a30d6f61daf0",
+          "size": 144006,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sqlite3/sqlite3_3.45.1-1ubuntu2.12_amd64.deb",
+          "version": "3.45.1-1ubuntu2.12"
+        }
+      }
+    },
+    "arm64": {
+      "nightly": {
+        "cargo-nightly": {
+          "sha256": "4aac1ac584efa406c42903ee4bff79bf8b04f6637ea30b4226a11625ffeb7c0f",
+          "size": 11519388,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/cargo-nightly-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "0.103.0-nightly (7eba9fe95 2026-12-11)"
+        },
+        "miri-preview-nightly": {
+          "sha256": "767258f89ae5a4050c99c4574b6d77320686bb137276828e5add25f8f1e3717e",
+          "size": 2573120,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/miri-nightly-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "0.1.0-nightly"
+        },
+        "rust-src-nightly": {
+          "sha256": "991f5d167d94f3a1a4fa4bc71477a19ea6c44eb5c15402f0e703b9cc875a7c67",
+          "size": 6146396,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/rust-src-nightly.tar.xz",
+          "version": "1.102.0-nightly (995a63205 2026-12-14)"
+        },
+        "rust-std-nightly": {
+          "sha256": "1ae82d89d9271a16255ad551196b8e28a8cd71e1a8b64b6767d8e0ce28f08980",
+          "size": 32281844,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/rust-std-nightly-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "1.102.0-nightly (995a63205 2026-12-14)"
+        },
+        "rustc-nightly": {
+          "sha256": "836a48b852c18f000b1423f9986a320061c1d454151abce6652e68ac391b3300",
+          "size": 68040828,
+          "url": "https://static.rust-lang.org/dist/2026-12-15/rustc-nightly-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "1.102.0-nightly (995a63205 2026-12-14)"
+        }
+      },
+      "rust": {
+        "cargo": {
+          "sha256": "c1996df187de68a3b637a211424ad17988c78eed483199067333081f38989ee9",
+          "size": 10570804,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "0.101.0 (3acc79c0c 2026-11-05)"
+        },
+        "clippy-preview": {
+          "sha256": "36a39a923464d01444ec50b61704abbeefff2f226ad1b0b12e3081f6852aad9c",
+          "size": 3909536,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "0.1.100"
+        },
+        "llvm-tools-preview": {
+          "sha256": "9d5ffafd47bbdc409ec6e8ae7c8ed12f9b056da495d4af9d1d0ebd9f7e6ca9fa",
+          "size": 33791356,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/llvm-tools-1.100.1-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "1.100.1 (20ddd0171 2026-11-25)"
+        },
+        "rust-analyzer-preview": {
+          "sha256": "4b2544b54a61c6922679291cdd202db72fb671bbd45c2fc369b8670a8ace2cd7",
+          "size": 8586760,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rust-analyzer-1.100.1-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "0.0.0"
+        },
+        "rust-std": {
+          "sha256": "0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26",
+          "size": 31528640,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "1.100.1 (20ddd0171 2026-11-25)"
+        },
+        "rust-std-wasm32": {
+          "sha256": "8021de8ffd8f11cd1f745fc9ea3cb3f48f6f4de453684aea7fd6e6d75c37a1f1",
+          "size": 23004348,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-wasm32-unknown-unknown.tar.xz",
+          "version": "1.100.1 (20ddd0171 2026-11-25)"
+        },
+        "rustc": {
+          "sha256": "1c195c642704e29d908f784e4df6b3fd90bc792f8ac8a1b222b1dfa36c8f9e40",
+          "size": 69853288,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "1.100.1 (20ddd0171 2026-11-25)"
+        },
+        "rustfmt-preview": {
+          "sha256": "c6a64e6b7fd254fb1aa30c64dc41df583f55a3366f42831b1a2d3103701eeea4",
+          "size": 2326972,
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rustfmt-1.100.1-aarch64-unknown-linux-gnu.tar.xz",
+          "version": "1.11.0"
+        }
+      },
+      "tools": {
+        "cosign": {
+          "sha256": "c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977",
+          "size": 138265318,
+          "url": "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-arm64",
+          "version": "3.1.7"
+        },
+        "gh": {
+          "sha256": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02",
+          "size": 13866349,
+          "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.tar.gz",
+          "version": "2.108.0"
+        },
+        "make": {
+          "sha256": "3bbbf5d426bc68fc232fc4e20f135aaf3eb76a514839acf82eeffa0dce9c81d4",
+          "size": 178236,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/make-dfsg/make_4.3-4.1build2_arm64.deb",
+          "version": "4.3-4.1build2"
+        },
+        "ninja-build": {
+          "sha256": "b261a758b0c07e7ffa0d56b34e577d5c2d0122aa14f806a176e9b2609b2706b0",
+          "size": 124812,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/n/ninja-build/ninja-build_1.11.1-2_arm64.deb",
+          "version": "1.11.1-2"
+        },
+        "openssl": {
+          "sha256": "13b2fc0a23be567e53e2012707c7aa8bd8d8ef187ba22470b5e1b546c877b80f",
+          "size": 984200,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.18_arm64.deb",
+          "version": "3.0.13-0ubuntu3.18"
+        },
+        "python3-cbor2": {
+          "sha256": "a5be4125fb474101b84857772fc80c2d61514cae012f450430b2e7f5d8bd037f",
+          "size": 58332,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/cbor2/python3-cbor2_5.6.2-1build1_arm64.deb",
+          "version": "5.6.2-1build1"
+        },
+        "sqlite3": {
+          "sha256": "65240b2c0350fea97db4afcf862830f6424295042642c75c3535f051a50e5914",
+          "size": 139676,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/sqlite3/sqlite3_3.45.1-1ubuntu2.12_arm64.deb",
+          "version": "3.45.1-1ubuntu2.12"
+        }
+      }
+    }
+  },
+  "nightly_manifest": {
+    "sha256": "a87304c25be55afa7b78cf2b6755b7c48060a86fc4194761fe718807687a0589",
+    "size": 923466,
+    "url": "https://static.rust-lang.org/dist/2026-12-15/channel-rust-nightly.toml",
+    "version": "1.102.0-nightly (995a63205 2026-12-14)"
+  },
+  "rust_manifest": {
+    "sha256": "5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273",
+    "size": 893976,
+    "url": "https://static.rust-lang.org/dist/channel-rust-1.100.1.toml",
+    "version": "1.100.1 (20ddd0171 2026-11-25)"
+  },
+  "schema": 1
+}

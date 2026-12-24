@@ -1,0 +1,7 @@
+# Folio 0.1.0. Requires the matching worker in the host cache.
+image = "sha256:c69b1d579ba766dd710c197bd2d44e3e9d12e948a84172dfb5f1e074c0ab94f2"
+model = "1214"
+cpus = 4
+memory = "8GiB"
+disk = "64GiB"
+scratch = "2GiB"

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Run on a Mac with nested virtualization. All Linux installs stay in the lab.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+pack() {
+  python3 -IB - <<'PY'
+from pathlib import Path
+import sys
+import tarfile
+
+files = """
+setup-host.sh egress-policy.py
+bin/cell bin/near-models.json bin/cell_output.py bin/cell_export.py bin/cell_dashboard.py bin/cell-egress-test bin/cell-export-db bin/cell-incognito bin/cell-show-db
+bin/cell_assurance.py bin/cell_audit.py bin/cell_chat.py bin/cell_seed.py bin/cell_transcript.py bin/cell_checks.py
+bin/cell_ingest.py bin/cell_keys.py bin/cell_key_operator.py bin/cell_inspect.py bin/cell_labels.py bin/cell_linux.py
+bin/cell_cli.py bin/cell_prompt.py bin/cell_directory.py bin/cell_mounts.py bin/cell_bulk.py bin/cell_resources.py bin/cell_workbench.py bin/cell_local.py bin/cell_modes.py bin/cell_network.py bin/cell_opencode.py
+bin/cell_providers.py bin/cell_billing.py bin/cell_quota.py bin/cell_reader.py bin/cell_recovery.py
+bin/cell_release.py bin/cell_rotation.py bin/cell_stop.py bin/cell_watchdog.py bin/cell_lifecycle.py bin/cell_warm.py bin/cell_store.py bin/cell_workspace.py
+model/locked.mjs model/wire.mjs model/dcap.bundle.js model/near.bundle.mjs model/package.json
+images/acme/cell.toml images/folio/cell.toml images/purple/cell.toml
+templates/provision.sh templates/cell-check templates/cell-session templates/cell-test
+templates/cell-verify templates/dnsmasq-cell.conf templates/nftables.conf
+templates/workbench.py templates/workbench-images.json templates/runner.py templates/tool_mcp.py templates/tool_worker.py templates/work_paths.py
+scripts/check-linux scripts/linux-lab scripts/linux-deps.sh scripts/install-linux scripts/install-linux-node scripts/validate-linux scripts/qualify-release docs/LOCAL.md scripts/stage-local.py scripts/install-status.py
+tests/test_linux_vm.py tests/test_confidential.py tests/test_network_policy.py tests/linux_smoke.py tests/test_watchdog.py tests/lifecycle_smoke.py tests/test_broker.py tests/test_local.py
+tests/test_gateway.py tests/test_billing.py tests/test_inspect.py tests/test_providers.py scripts/test-linux-vm
+""".split()
+with tarfile.open(mode="w|", fileobj=sys.stdout.buffer, format=tarfile.USTAR_FORMAT) as tar:
+    for name in files:
+        path = Path(name)
+        if path.resolve() != Path.cwd() / path or not path.is_file():
+            sys.exit(f"Missing or linked lab source {name}")
+        info = tarfile.TarInfo(name)
+        info.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+        info.size = path.stat().st_size
+        with path.open("rb") as source:
+            tar.addfile(info, source)
+PY
+}
+
+if [[ ${1:-} == --pack && $# == 1 ]]; then
+  [[ ! -t 1 ]] || { echo 'Redirect the archive to a file.' >&2; exit 2; }
+  pack
+  exit
+fi
+[[ $# == 0 && $(uname -s) == Darwin && $(uname -m) == arm64 && $EUID != 0 ]] || {
+  echo 'Run as a regular user on an Apple Silicon Mac with nested virtualization.' >&2
+  exit 2
+}
+command -v limactl >/dev/null
+umask 077
+# Only the synthetic lab is logged. Keep --pack's binary stdout separate.
+cleanup() {
+  result=$?
+  trap - EXIT
+  if [[ -f $LIMA_HOME/lab/lima.yaml ]]; then
+    if ! limactl delete --force --tty=false --log-level=warn lab; then
+      echo "Lab cleanup failed. Inspect $LIMA_HOME before retrying." >&2
+      exit 1
+    fi
+  fi
+  # Only the private Lima configuration and generated lab keys remain.
+  if [[ $LIMA_HOME =~ ^/private/tmp/cell-kvm\.[a-zA-Z0-9]{8}$ ]]; then
+    rm -rf -- "$LIMA_HOME"
+  fi
+  if (( result == 0 )); then
+    echo 'PASS Linux lab and teardown.'
+  else
+    echo "Linux lab failed (exit $result). Temporary VM removed." >&2
+  fi
+  exit "$result"
+}
+
+log=$(mktemp "/private/tmp/cell-linux-lab-$EUID.XXXXXXXX")
+(
+echo "Lab log $log"
+LIMA_HOME=$(mktemp -d /private/tmp/cell-kvm.XXXXXXXX)
+export LIMA_HOME
+echo "Temporary Ubuntu lab in $LIMA_HOME"
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+limactl create --name lab --vm-type=vz --cpus=6 --memory=14 --disk=96 \
+  --nested-virt --mount-none --tty=false --set \
+  '.containerd.system = false | .containerd.user = false | .propagateProxyEnv = false | .ssh.forwardAgent = false | .ssh.loadDotSSHPubKeys = false | .portForwards = [{"guestIP":"0.0.0.0","guestIPMustBeZero":false,"proto":"any","ignore":true}]' \
+  template:ubuntu-24.04
+limactl start lab --tty=false --timeout=4m
+echo 'Ubuntu ready. Transferring Cell source and checking nested virtualization…'
+# Expand the temporary path in Ubuntu.
+# shellcheck disable=SC2016
+pack | limactl shell --tty=false --workdir /tmp lab -- bash -ec '
+  dir=$(mktemp -d)
+  cd "$dir"
+  tar --no-same-owner -xf -
+  exec ./scripts/linux-lab
+'
+) 2>&1 | tee -a "$log"

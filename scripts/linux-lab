@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Only for a fresh, disposable Ubuntu guest. This changes installed packages.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(uname -s) == Linux && $EUID != 0 && -c /dev/kvm ]] || {
+  echo 'Linux KVM is unavailable. Check nested virtualization on the outer host.' >&2
+  exit 2
+}
+if [[ -e /opt/cell || -e /usr/local/bin/cell ]] || id cell >/dev/null 2>&1; then
+  echo 'Use a fresh lab without an existing Cell installation.' >&2
+  exit 2
+fi
+. ./scripts/linux-deps.sh
+echo "Ubuntu lab ($(uname -m)). Installing QEMU and Linux dependencies…"
+cell_install_packages -y -qq
+
+# Only the disposable lab configures AppArmor. Leave existing policy alone.
+check_namespaces() {
+  local restriction=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+  local profile=/etc/apparmor.d/bwrap-userns-restrict
+  local probe=(/usr/bin/bwrap --unshare-net --bind / / -- /bin/true)
+  if "${probe[@]}" 2>/dev/null; then return; fi
+  if [[ ! -r $restriction || $(cat "$restriction") != 1 || -e $profile || -L $profile ]]; then
+    echo 'Private network namespace unavailable. Check the existing host policy.' >&2
+    return 1
+  fi
+  echo 'Loading the Ubuntu Bubblewrap profile in the temporary lab…'
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends apparmor-profiles
+  sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict "$profile"
+  sudo apparmor_parser -r "$profile"
+  "${probe[@]}"
+}
+check_namespaces
+echo 'PASS private network namespace. Downloading and verifying Lima…'
+cell_install_lima
+echo 'Installing Cell and checking KVM access…'
+sudo ./setup-host.sh
+cell system doctor
+cell system doctor --privacy --json
+echo 'Checking QEMU devices inside the isolated VM launcher…'
+cd /opt/cell
+sudo -u cell /opt/cell/venv/bin/python -IB - <<'PY'
+import subprocess, sys
+sys.path.insert(0, "/opt/cell/bin")
+import cell_linux
+subprocess.run([*cell_linux.vm_sandbox(), sys.executable, "-IB", "-c", """
+import sys
+sys.path.insert(0, "/opt/cell/bin")
+import cell_linux
+with open("/dev/null", "r+b", buffering=0):
+    cell_linux.require_network()
+    cell_linux.preflight()
+"""], check=True, timeout=40)
+PY
+cd - >/dev/null
+./scripts/check-linux
+
+# Only this fresh synthetic lab has these logs. Collect boot failures before
+# the outer VM disappears. Never copy keys, serial output or workload files.
+boot_report() {
+  local result=$?
+  trap - EXIT
+  if (( result )); then
+    echo 'Recent Lima host agent diagnostics from the synthetic lab' >&2
+    cd /opt/cell
+    sudo -u cell find /opt/cell/lima -mindepth 2 -maxdepth 2 -type f \
+      -name ha.stderr.log -exec tail -n 25 {} \; >&2 || true
+  fi
+  exit "$result"
+}
+trap boot_report EXIT
+echo 'Preparing the nested Ubuntu guest…'
+cell image build
+cell test vm

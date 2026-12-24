@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="740" viewBox="0 0 1200 740" role="img" font-family="DejaVu Sans, sans-serif"><title>Reading volume by collection</title><rect width="100%" height="100%" fill="#fff"/>
+<rect x="56.00" y="40.00" width="7.00" height="39.00" fill="#006c69"/>
+<text x="82.00" y="72.00" fill="#122b40" text-anchor="start" font-weight="bold" font-size="36">Reading volume by collection</text>
+<rect x="56.00" y="110.00" width="16.00" height="16.00" fill="#006c69"/>
+<text x="81.00" y="125.00" fill="#45596c" text-anchor="start" font-weight="normal" font-size="19">Books</text>
+<rect x="419.33" y="110.00" width="16.00" height="16.00" fill="#bd461e"/>
+<text x="444.33" y="125.00" fill="#45596c" text-anchor="start" font-weight="normal" font-size="19">Articles</text>
+<rect x="782.67" y="110.00" width="16.00" height="16.00" fill="#3c5bb5"/>
+<text x="807.67" y="125.00" fill="#45596c" text-anchor="start" font-weight="normal" font-size="19">Reports</text>
+<rect x="140.00" y="600.00" width="1000.00" height="1.50" fill="#9babb4"/>
+<text x="124.00" y="606.00" fill="#45596c" text-anchor="end" font-weight="normal" font-size="17">0</text>
+<rect x="140.00" y="532.50" width="1000.00" height="1.50" fill="#e1e7eb"/>
+<text x="124.00" y="538.50" fill="#45596c" text-anchor="end" font-weight="normal" font-size="17">10</text>
+<rect x="140.00" y="465.00" width="1000.00" height="1.50" fill="#e1e7eb"/>
+<text x="124.00" y="471.00" fill="#45596c" text-anchor="end" font-weight="normal" font-size="17">20</text>
+<rect x="140.00" y="397.50" width="1000.00" height="1.50" fill="#e1e7eb"/>
+<text x="124.00" y="403.50" fill="#45596c" text-anchor="end" font-weight="normal" font-size="17">30</text>
+<rect x="140.00" y="330.00" width="1000.00" height="1.50" fill="#e1e7eb"/>
+<text x="124.00" y="336.00" fill="#45596c" text-anchor="end" font-weight="normal" font-size="17">40</text>
+<rect x="140.00" y="262.50" width="1000.00" height="1.50" fill="#e1e7eb"/>
+<text x="124.00" y="268.50" fill="#45596c" text-anchor="end" font-weight="normal" font-size="17">50</text>
+<rect x="140.00" y="195.00" width="1000.00" height="1.50" fill="#e1e7eb"/>
+<text x="124.00" y="201.00" fill="#45596c" text-anchor="end" font-weight="normal" font-size="17">60</text>
+<text x="140.00" y="170.00" fill="#45596c" text-anchor="start" font-weight="normal" font-size="16">Documents per month</text>
+<text x="140.00" y="631.00" fill="#45596c" text-anchor="middle" font-weight="normal" font-size="17">Jan</text>
+<text x="340.00" y="631.00" fill="#45596c" text-anchor="middle" font-weight="normal" font-size="17">Feb</text>
+<text x="540.00" y="631.00" fill="#45596c" text-anchor="middle" font-weight="normal" font-size="17">Mar</text>
+<text x="740.00" y="631.00" fill="#45596c" text-anchor="middle" font-weight="normal" font-size="17">Apr</text>
+<text x="940.00" y="631.00" fill="#45596c" text-anchor="middle" font-weight="normal" font-size="17">May</text>
+<text x="1140.00" y="631.00" fill="#45596c" text-anchor="middle" font-weight="normal" font-size="17">Jun</text>
+<polyline fill="none" stroke="#006c69" stroke-width="4" stroke-linejoin="round" points="140.00,519.00 340.00,492.00 540.00,505.50 740.00,451.50 940.00,411.00 1140.00,370.50"/>
+<circle cx="140.00" cy="519.00" r="5" fill="#006c69" stroke="#fff"><title>Books · Jan · 12</title></circle>
+<circle cx="340.00" cy="492.00" r="5" fill="#006c69" stroke="#fff"><title>Books · Feb · 16</title></circle>
+<circle cx="540.00" cy="505.50" r="5" fill="#006c69" stroke="#fff"><title>Books · Mar · 14</title></circle>
+<circle cx="740.00" cy="451.50" r="5" fill="#006c69" stroke="#fff"><title>Books · Apr · 22</title></circle>
+<circle cx="940.00" cy="411.00" r="5" fill="#006c69" stroke="#fff"><title>Books · May · 28</title></circle>
+<circle cx="1140.00" cy="370.50" r="5" fill="#006c69" stroke="#fff"><title>Books · Jun · 34</title></circle>
+<polyline fill="none" stroke="#bd461e" stroke-width="4" stroke-linejoin="round" points="140.00,411.00 340.00,384.00 540.00,343.50 740.00,357.00 940.00,303.00 1140.00,249.00"/>
+<circle cx="140.00" cy="411.00" r="5" fill="#bd461e" stroke="#fff"><title>Articles · Jan · 28</title></circle>
+<circle cx="340.00" cy="384.00" r="5" fill="#bd461e" stroke="#fff"><title>Articles · Feb · 32</title></circle>
+<circle cx="540.00" cy="343.50" r="5" fill="#bd461e" stroke="#fff"><title>Articles · Mar · 38</title></circle>
+<circle cx="740.00" cy="357.00" r="5" fill="#bd461e" stroke="#fff"><title>Articles · Apr · 36</title></circle>
+<circle cx="940.00" cy="303.00" r="5" fill="#bd461e" stroke="#fff"><title>Articles · May · 44</title></circle>
+<circle cx="1140.00" cy="249.00" r="5" fill="#bd461e" stroke="#fff"><title>Articles · Jun · 52</title></circle>
+<polyline fill="none" stroke="#3c5bb5" stroke-width="4" stroke-linejoin="round" points="140.00,546.00 340.00,532.50 540.00,505.50 740.00,471.75 940.00,492.00 1140.00,438.00"/>
+<circle cx="140.00" cy="546.00" r="5" fill="#3c5bb5" stroke="#fff"><title>Reports · Jan · 8</title></circle>
+<circle cx="340.00" cy="532.50" r="5" fill="#3c5bb5" stroke="#fff"><title>Reports · Feb · 10</title></circle>
+<circle cx="540.00" cy="505.50" r="5" fill="#3c5bb5" stroke="#fff"><title>Reports · Mar · 14</title></circle>
+<circle cx="740.00" cy="471.75" r="5" fill="#3c5bb5" stroke="#fff"><title>Reports · Apr · 19</title></circle>
+<circle cx="940.00" cy="492.00" r="5" fill="#3c5bb5" stroke="#fff"><title>Reports · May · 16</title></circle>
+<circle cx="1140.00" cy="438.00" r="5" fill="#3c5bb5" stroke="#fff"><title>Reports · Jun · 24</title></circle>
+<text x="640.00" y="669.00" fill="#45596c" text-anchor="middle" font-weight="normal" font-size="17">Month</text>
+<rect x="56.00" y="690.00" width="1088.00" height="1.00" fill="#e1e7eb"/>
+<text x="56.00" y="720.00" fill="#45596c" text-anchor="start" font-weight="normal" font-size="16">Source · Synthetic library data</text>
+</svg>

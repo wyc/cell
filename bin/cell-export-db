@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Offline debug packer for an operator-selected local directory."""
+
+import argparse
+import json
+import subprocess
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from cell_store import archive, database, read
+
+p = argparse.ArgumentParser()
+for k in ("out", "db", "name"):
+    p.add_argument("--" + k, required=True)
+p.add_argument("--model", default="")
+p.add_argument("--trace")
+p.add_argument("--audit")
+p.add_argument("--max-files", type=int, default=10000)
+p.add_argument("--max-bytes", type=int, default=2**30)
+p.add_argument("--max-trace-bytes", type=int, default=0)
+a = p.parse_args()
+source = Path(a.out).absolute()
+if source.name != "out" or source.is_symlink():
+    p.error("expected a real out directory")
+with subprocess.Popen(
+    ["tar", "--format=ustar", "-C", source.parent, "-cf", "-", "out"],
+    stdout=subprocess.PIPE,
+) as proc:
+    try:
+        rows = archive(proc.stdout, a.max_files, a.max_bytes, [])
+        if proc.wait() != 0:
+            raise ValueError("tar failed")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+db, meta = database(
+    rows,
+    a.name,
+    a.model,
+    read(a.audit) if a.audit else b"",
+    read(a.trace) if a.trace else b"",
+    cap=a.max_trace_bytes,
+)
+
+with NamedTemporaryFile(dir=Path(a.db).parent, delete=False) as temp:
+    temp.write(db)
+Path(temp.name).replace(a.db)
+print(json.dumps(dict(ok=True, **meta)))

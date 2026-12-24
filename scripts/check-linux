@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# No VM, network service, model or administrator credentials required.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(uname -s) == Linux ]] || { echo "Run this check on Linux." >&2; exit 2; }
+py=${CELL_TEST_PYTHON:-/opt/cell/venv/bin/python}
+[[ -x "$py" ]] || py=python3
+for suite in local providers inspect billing gateway broker watchdog linux_vm network_policy confidential; do
+  "$py" -IB -m unittest discover -s tests -p "test_${suite}.py"
+done
+"$py" -IB tests/lifecycle_smoke.py
+exec env -i PATH="$PATH" HOME="$HOME" "$py" -IB tests/linux_smoke.py

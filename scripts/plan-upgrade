@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Compare this checkout with an installed Cell and one worker, without installing anything."""
+
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+import cell_workbench  # noqa: E402
+from cell_labels import validate_label  # noqa: E402
+
+
+def compare(name, current, checkout, config, catalog, image=None):
+    before = config["image"]
+    old = next((row for row in catalog["images"] if row["digest"] == before), None)
+    if before != "base" and not old:
+        raise ValueError("Current worker missing from installed registry")
+    selector = image or (old["family"] if old else "base")
+    target = cell_workbench.select(None, ROOT / "templates", selector)
+    after = target["digest"] if target else "base"
+    problems = []
+    if current["cell_schema"] != checkout["cell_schema"]:
+        problems.append("Review the storage format change before upgrading.")
+    if not catalog["base_ready"]:
+        problems.append("Prepare the VM base before launch.")
+    if old:
+        family = old["family"]
+        if before not in checkout[family + "_images"] or not old["cached"]:
+            problems.append("Keep the current worker pin and cache for rollback.")
+    if target and not any(
+        r["digest"] == after and r["cached"] for r in catalog["images"]
+    ):
+        problems.append("Load and verify the selected worker on the destination.")
+    recipe = current.get("base_recipe_sha256")
+    return dict(
+        cell=name,
+        installed=current["version"],
+        checkout=checkout["version"],
+        runtime_changed=current["runtime_sha256"] != checkout["runtime_sha256"],
+        base_ready=catalog["base_ready"],
+        base_recipe_changed=None
+        if not recipe
+        else recipe != checkout["base_recipe_sha256"],
+        bootstrap_changed=current["guest_bootstrap_sha256"]
+        != checkout["guest_bootstrap_sha256"],
+        current=before,
+        target=after,
+        problems=problems,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("name")
+    parser.add_argument("--image")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+
+    def read(*cmd):
+        return json.loads(
+            subprocess.check_output(cmd, stdin=subprocess.DEVNULL, timeout=60)
+        )
+
+    try:
+        name = validate_label(args.name)
+        cell = shutil.which("cell")
+        if not cell:
+            raise ValueError("No installed cell command")
+        py = Path("/opt/cell/venv/bin/python")
+        plan = compare(
+            name,
+            read(cell, "--version", "--json"),
+            read(
+                py if py.is_file() else sys.executable,
+                "-IB",
+                ROOT / "bin/cell",
+                "--version",
+                "--json",
+            ),
+            read(cell, "config", "show", name, "--json"),
+            read(cell, "image", "ls", "--json"),
+            args.image,
+        )
+    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"Cannot compare this installation. {ascii(str(exc))}\n")
+    if args.json:
+        print(json.dumps(plan))
+        return
+    print(
+        "Launcher",
+        plan["installed"],
+        "→",
+        plan["checkout"],
+        "· runtime",
+        "changed" if plan["runtime_changed"] else "unchanged",
+    )
+    print(
+        "VM base",
+        "prepared" if plan["base_ready"] else "missing",
+        "· provisioning recipe",
+        {None: "unknown on older release", False: "unchanged", True: "changed"}[
+            plan["base_recipe_changed"]
+        ],
+    )
+    print(
+        "Guest startup checks", "changed" if plan["bootstrap_changed"] else "unchanged"
+    )
+    print("Worker", plan["current"], "→", plan["target"])
+    for problem in plan["problems"]:
+        print("Review ·", problem)
+    print(
+        "No changes made. Setup preserves the existing base. Signed releases require fresh approval when the runtime changes."
+    )
+    print(
+        "After installation, verify the cache and rollback with cell system upgrade",
+        name,
+        "--dry-run",
+        *(["--image", plan["target"]] if args.image else []),
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,8 @@
+#!/bin/bash
+# The previous installer wrote a retired model. Never republish that policy.
+set -euo pipefail
+if [[ $# == 1 && "$1" == --show ]]; then
+    exec cell model trust --model near/deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated --json
+fi
+echo "Legacy installer retired. For exact pins use cell model trust NAME --rotate. For automatic rotation use cell model trust --provider near." >&2
+exit 2

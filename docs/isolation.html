@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Cell · Linux isolation architecture</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#152d39;--muted:#425c68;--line:#bdcdd1;--blue:#244f9a;--teal:#096753;--paper:#f5f7f6}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.44 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:clamp(12px,3vw,38px)}
+h1,h2,h3,p,fieldset{margin:0}h1{font-size:clamp(27px,4vw,42px);letter-spacing:-.04em;line-height:1.16;margin:.25em 0}
+h2{font-size:18px}h3{font-size:16px;margin:.32em 0}p{font-size:14px;color:var(--muted)}
+small,legend,.tag,code,.arrow{font:600 12px/1.4 ui-monospace,monospace}
+small,legend,.tag{text-transform:uppercase;letter-spacing:.07em}small,legend{color:var(--muted)}
+.controls,fieldset,.row,.label,.notes{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.controls{justify-content:space-between;margin:18px 0}fieldset{padding:0;min-width:0;border:0;gap:4px}
+legend{margin-bottom:5px;padding:0}label{position:relative;cursor:pointer}label span{display:block;padding:10px 14px;border-radius:7px;border:1px solid var(--line);background:white;font:600 14px/1.45 system-ui}
+input{position:absolute;opacity:0}input:checked+span{background:var(--ink);color:white;border-color:var(--ink)}input:focus-visible+span{outline:3px solid #d16e09;outline-offset:2px}
+.box{padding:clamp(10px,1.6vw,20px);border:1.5px solid var(--line);border-radius:14px;background:white}
+.host{border-color:#8197a1}.guest{background:#eaf1ff;border-color:#88a9dd;color:var(--blue);margin-top:13px}
+.label{justify-content:space-between;margin-bottom:9px}.label p{font-size:13px}
+.node{min-width:0;flex:1 1 0;padding:13px 15px;border-radius:9px;border:1px solid var(--line);background:white;color:var(--ink)}
+.node p+p{margin-top:6px}.tag{color:var(--teal)}.guest .tag{color:var(--blue)}.row{align-items:stretch;flex-wrap:nowrap;gap:8px}
+.arrow{align-self:center;flex:0 0 85px;color:var(--teal);text-align:center}
+.arrow:after{content:"↔";display:block;font:24px/1 system-ui}
+.guest .arrow{color:var(--blue)}.bridge{color:var(--teal);display:flex;align-items:center;gap:10px;margin:8px 0;font-size:13px;justify-content:flex-end}
+.bridge b{font-size:22px;margin-right:10%;line-height:1.2}
+.route{flex-direction:row-reverse}
+.route .node{background:#eaf7f1;border-color:#99c7b8}
+.external{border:1px dashed #aa6817;color:#673e06;background:#fff6e5;margin-top:10px}
+.external .tag{color:#824a0a}
+.notes{margin-top:14px;align-items:stretch;gap:12px}
+.notes article{flex:1 1 285px}.notes p{margin-top:5px}
+#summary{font-size:16px;max-width:83ch;min-height:3em}
+code{overflow-wrap:anywhere}footer{margin-top:16px;font-size:13px;color:var(--muted)}
+a{color:var(--blue)}[hidden]{display:none!important}
+@media(max-width:820px){
+.row{flex-direction:column;gap:5px}.arrow{flex:auto;display:flex;align-items:center;gap:8px}
+.arrow:after{content:"↕"}.bridge{justify-content:center}.bridge b{margin:0}.notes{display:grid}
+.label{align-items:start;gap:2px;flex-direction:column}.node{padding:10px 12px}label span{padding:10px}
+}
+@media print{main{padding:0}body{background:white}input:not(:checked)+span{display:none}.node,article{break-inside:avoid}}
+</style>
+<main>
+<small>Cell / Linux · 4.32.0-rc.1</small>
+<h1>What can leave a workspace?</h1>
+<p id="summary" aria-live="polite">The worker has no Internet route. A model can still receive file contents when OpenCode includes command output in a request.</p>
+<noscript><p>This static view shows hosted AI with normal retention. Enable JavaScript for the other modes.</p></noscript>
+<div class="controls" hidden>
+<fieldset><legend>Execution</legend>
+<label><input type="radio" name="route" value="hosted" checked><span>Hosted AI</span></label>
+<label><input type="radio" name="route" value="local"><span>Local Qwen</span></label>
+<label><input type="radio" name="route" value="shell"><span>Shell / exec</span></label>
+</fieldset>
+<fieldset><legend>Retention</legend>
+<label><input type="radio" name="retention" value="normal" checked><span>Normal</span></label>
+<label><input type="radio" name="retention" value="private"><span>Incognito</span></label>
+</fieldset>
+</div>
+<section class="box host">
+<div class="label"><h2>Linux host</h2><p>Trusted operator, host OS and Cell service account</p></div>
+<div class="row">
+<div class="node"><div class="tag">Session management</div><h3>Launcher and watchdog</h3><p>Lock the cell, clone a stopped base, verify startup and stage data. A watchdog coordinates cleanup if the launcher exits.</p></div>
+<div class="arrow">Control<br>socket</div>
+<div class="node"><div class="tag">Private network namespace</div><h3>Lima and QEMU with KVM</h3><p>The VM helper manages the guest over SSH. No live host mounts or published application ports. The helper runs with the service account’s host file access.</p></div>
+</div>
+<section class="box guest">
+<div class="label"><h2>Disposable Ubuntu VM</h2><p>Guest kernel · nftables · workspace in tmpfs</p></div>
+<div class="row">
+<div class="node"><div class="tag">Command worker</div><h3>Unprivileged Bash</h3>
+<p>Private loopback, separate processes and mounts, seccomp and no capabilities. No direct model socket.</p>
+<p><code>/input</code> read-only snapshot<br><code>~/work</code> and <code>~/out</code> writable</p></div>
+<div class="arrow" data-for="hosted local">Tool calls<br>and results</div>
+<div class="node" data-for="hosted local"><div class="tag">Controller</div><h3>OpenCode</h3><p>Separate guest identity and loopback. Calls <code>workspace_shell</code> through a local MCP adapter and Unix socket.</p><p>Sees tool results. No direct task directory mounts.</p></div>
+<div class="arrow" data-for="hosted local">Loopback<br>port 8080</div>
+<div class="node" data-for="hosted local"><div class="tag">Guest relay</div><h3>Model requests</h3><p>Strips client headers. Only the relay account can open a new outbound TCP connection to the assigned gateway address and port.</p><p>No provider API key in the guest.</p></div>
+<div class="arrow" data-for="shell" hidden>Standard<br>streams</div>
+<div class="node" data-for="shell" hidden><div class="tag">Direct session</div><h3>Guest runner</h3><p>Connects the worker to the operator through the management channel. OpenCode, the model relay and inference gateway are absent.</p></div>
+</div>
+</section>
+<div class="bridge" data-for="hosted local">Session token and pinned TLS over the VM’s private network <b>↕</b></div>
+<div class="row route" data-for="hosted local">
+<div class="node"><div class="tag">Host gateway</div><h3>Inference policy</h3><p>Runs in a separate sandbox. Receives a listening socket from the VM helper. Checks the session, request format, model route and usage limits.</p></div>
+<div class="arrow" data-for="hosted">Inherited<br>socket</div>
+<div class="node" data-for="hosted"><div class="tag">Host network access</div><h3>Provider broker</h3><p>Uses the approved provider route. NEAR verification also contacts attestation services. A failed NEAR check does not select another provider.</p></div>
+<div class="arrow" data-for="local" hidden>Unix<br>socket</div>
+<div class="node" data-for="local" hidden><div class="tag">On this host</div><h3>Local Qwen</h3><p>A session-specific llama.cpp process receives model input. The local route needs staged weights and a server binary. It trusts the host.</p></div>
+</div>
+</section>
+<section class="box external" data-for="hosted">
+<div class="tag">Outside the host · broker ↔ provider</div>
+<h3>Hosted model</h3><p>The selected provider can process the supplied context. NEAR’s hardware verification does not establish provider retention or prove the loaded weights. Unattested routes require explicit approval.</p>
+</section>
+<div class="notes">
+<article class="box"><h2>What stays after exit?</h2><p id="retained" aria-live="polite">The host keeps encrypted workspace checkpoints and outbox data. Completed chat turns and model traces can persist. The last chat normally resumes.</p></article>
+<article class="box"><h2>What does the host see?</h2><p>Host administrators control the VM and can observe live data. Terminal output, host swap, logs, backups and crash diagnostics are outside Cell’s deletion guarantees.</p></article>
+<article class="box"><h2>What crosses as files?</h2><p>Cell stages snapshots over the management channel. Exporting files to the host is explicit. Treat every exported file as untrusted, including hidden files and project configuration.</p></article>
+</div>
+<footer>Design view for a running session. Provisioning uses network access separately. This page shows no live telemetry and makes no network requests. See <a href="NETWORK.md">network controls</a> and <a href="INCOGNITO-PRIVACY.md">retention limits</a>.</footer>
+</main>
+<script>
+const summary = document.querySelector('#summary');
+const descriptions = {
+  hosted: summary.textContent,
+  local: 'The host runs inference locally. Use --local-only to reject a different route. The model can still read content through tool results.',
+  shell: 'Commands run in an isolated worker without a model. Their output reaches your terminal or the files you redirect it into.'
+};
+function render() {
+  const route = document.querySelector('input[name=route]:checked').value;
+  const privateRun = document.querySelector('input[name=retention]:checked').value === 'private';
+  const ai = route !== 'shell';
+  document.querySelectorAll('[data-for]').forEach(node => {
+    node.hidden = !node.dataset.for.split(' ').includes(route);
+  });
+  summary.textContent = descriptions[route];
+  document.querySelector('#retained').textContent = privateRun
+    ? 'No workspace restore or save. The outbox is discarded by default.' + (ai ? ' Explicit --save-out or --receipts can retain data. Shared billing totals may persist.' : ' Terminal recordings and redirections can persist.')
+    : 'The host keeps encrypted workspace checkpoints and outbox data.' + (ai ? ' Completed chat turns and model traces can persist. The last chat normally resumes.' : ' There is no model conversation. Direct command output may remain in terminal history.');
+}
+document.querySelector('.controls').hidden = false;
+document.addEventListener('change', render);
+render();
+</script>
+</html>

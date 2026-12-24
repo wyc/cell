@@ -1,0 +1,30 @@
+{
+  "1214": {
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated",
+    "rates": {"input": "0.30", "cached": "0.006", "output": "1.20", "max_input_tokens": 1100000}
+  },
+  "kimi": {
+    "model": "moonshotai/kimi-k3.1-pro-abliterated",
+    "rates": {"input": "2", "cached": "0.20", "output": "10", "max_input_tokens": 330000}
+  },
+  "glm": {
+    "model": "z-ai/glm-5.3-flash",
+    "rates": {"input": "0.08", "cached": "0.012", "output": "0.50", "max_input_tokens": 1100000}
+  },
+  "qwen": {
+    "model": "Qwen/Qwen3.8-27B",
+    "rates": {"input": "0.04", "cached": "0.018", "output": "1.35", "max_input_tokens": 270000}
+  },
+  "qwen-abliterated": {
+    "model": "Qwen/Qwen3.8-27B-abliterated",
+    "rates": {"input": "0.04", "cached": "0.018", "output": "1.35", "max_input_tokens": 270000}
+  },
+  "deepseek": {
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    "rates": {"input": "0.30", "cached": "0.006", "output": "1.20", "max_input_tokens": 1100000}
+  },
+  "kimi-pro": {
+    "model": "moonshotai/kimi-k3.1-pro",
+    "rates": {"input": "2", "cached": "0.20", "output": "10", "max_input_tokens": 330000}
+  }
+}

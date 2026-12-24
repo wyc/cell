@@ -1,0 +1,76 @@
+#!/bin/bash
+# Read-only comparison with the repository verifier. No service login or VM.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -x /opt/cell/bin/node ]]; then
+  PATH="/opt/cell/bin:$PATH"
+fi
+# Run the actual repository bundle against synthetic reports before using
+# a live report. Makes a stale bundle or wrong checkout visible immediately.
+if ! /usr/bin/env -i PATH="$PATH" node --test tests/near-candidates.test.mjs >/dev/null; then
+  echo "NEAR verifier self-test failed. Run npm --prefix model test for details." >&2
+  exit 1
+fi
+echo "NEAR check v7. SDK 0.5.0. Offline checks passed."
+py=/opt/cell/venv/bin/python
+[[ -x "$py" ]] || py=python3
+exec /usr/bin/env -i PATH="$PATH" CELL_HOME=/opt/cell "$py" -IB - "$@" <<'PY'
+import json
+import runpy
+import sys
+import subprocess
+
+cli = runpy.run_path("bin/cell")
+catalog = cli["NEAR_ALIASES"]
+if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1] not in catalog):
+    print("Usage: ./scripts/check-near [" + "|".join(catalog) + "]", file=sys.stderr)
+    sys.exit(0 if sys.argv[1:] == ["--help"] else 2)
+ok = True
+for label, model in catalog.items():
+    if len(sys.argv) > 1 and label != sys.argv[1]:
+        continue
+    print(label, model, flush=True)
+    try:
+        result = subprocess.run(
+            ["node", "scripts/near-shape.mjs", model], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, timeout=90,
+        )
+        if result.returncode:
+            print(cli["cell_assurance"].discovery_error(result.returncode))
+            ok = False
+            continue
+        data = json.loads(result.stdout)
+        if data.get("model") != model:
+            raise ValueError("model mismatch")
+        current = {field: data[field] for field in cli["cell_assurance"].FIELDS}
+        cli["cell_assurance"].deployment(current)
+        if data.get("platform") in ("dstack-snp", "dstack-tdx"):
+            print("Verified model hardware", data["platform"], flush=True)
+        path = cli["policy_path"](model)
+        if not path.exists() or model not in json.loads(cli["read"](path)):
+            print("Hardware checks passed. No approved deployment for this model.")
+            print(json.dumps(current))
+            ok = False
+            continue
+        rules = cli["policy"](model)
+        if cli["cell_assurance"].follows(rules) and cli["cell_assurance"].accepts(rules,current):
+            print("Hardware checks passed. Accepted by automatic NEAR policy.")
+            print(json.dumps(current))
+        elif rules.get("deployments") and current in rules["deployments"]:
+            print("Hardware checks passed. All four pins match.")
+        else:
+            print("Hardware checks passed. No matching four-pin approval.")
+            print(json.dumps(current))
+            ok = False
+    except subprocess.TimeoutExpired:
+        print("Attestation timed out.")
+        ok = False
+    except cli["ModelSetupError"] as exc:
+        print(str(exc))
+        ok = False
+    except (OSError, ValueError, TypeError, KeyError):
+        print("Could not validate deployment data or read the local policy.")
+        ok = False
+print("No approval or cell settings changed.")
+sys.exit(0 if ok else 1)
+PY
