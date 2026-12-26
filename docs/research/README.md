@@ -1,8 +1,8 @@
 # Cell research
 
-Start with [What should survive a Cell session?](WORKSPACE-DESIGN.md) for the 4.27.0 design decisions, primary sources, open proposals and tests. Check the [operator guide](../../README.md), [Incognito privacy](../INCOGNITO-PRIVACY.md), [network controls](../NETWORK.md) and [workspace keys](../WORKSPACE-KEYS.md) for current behavior.
+Start with [What should survive a Cell session?](WORKSPACE-DESIGN.md) for the 4.27.0 design decisions, primary sources, open proposals and tests. Check the [operator guide](../GUIDE.md), [Incognito privacy](../INCOGNITO-PRIVACY.md), [network controls](../NETWORK.md) and [workspace keys](../WORKSPACE-KEYS.md) for current behavior.
 
-The [v1 evaluation](../../EVALUATION.md) records the failures that motivated the redesign. The v3 research below was reviewed on 18 December 2026. Treat results from the original Mac and plugin as historical evidence. Repeat the [current pilot checks](../../README.md#offline-pilot-checks) on the target host.
+The [v1 evaluation](../../EVALUATION.md) records the failures that motivated the redesign. The v3 research below was reviewed on 18 December 2026. Treat results from the original Mac and plugin as historical evidence. Repeat the [current pilot checks](../GUIDE.md#offline-pilot-checks) on the target host.
 
 ## What moved here
 
@@ -30,4 +30,4 @@ manifest="$PWD/docs/research/SOURCES.sha256"
 
 A mismatch calls for a review. Compare the changed section or source against the linked Cell component, update the local notes and tests, then refresh only the reviewed hashes. Check for newly added source files separately. Never copy the entire plugin directory into a guest or replace policy pins with measurements from a sample report.
 
-For changes originating in Cell, update the linked note with the implementation and run the [local verification commands](../../README.md#verification). The model build check compares both generated bundles with a clean rebuild. The hash manifest tracks research revisions independently of the generated Cell code.
+For changes originating in Cell, update the linked note with the implementation and run the [local verification commands](../GUIDE.md#verification). The model build check compares both generated bundles with a clean rebuild. The hash manifest tracks research revisions independently of the generated Cell code.

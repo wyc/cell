@@ -12,7 +12,7 @@ All three phases are integrated in the checkout. The checklists below describe t
 | Host policy | The sandbox prevented the nested macOS sandbox test. Run `bash scripts/check-release.sh` on the host. |
 | VM and provider checks | Pending on macOS and Linux, including host sleep and wake, recovery latency under load and live provider compatibility. Use synthetic pilots first. |
 
-The [operator guide](../../../README.md#session-recovery) covers upgrades, recovery and status. The strict broker disables Tinfoil. Emergency cancellation uses the launcher's existing owner-only FIFO and a private watcher channel. No permanent daemon is installed.
+The [operator guide](../../GUIDE.md#session-recovery) covers upgrades, recovery and status. The strict broker disables Tinfoil. Emergency cancellation uses the launcher's existing owner-only FIFO and a private watcher channel. No permanent daemon is installed.
 
 ## Original plan
 

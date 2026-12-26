@@ -295,7 +295,7 @@ class Lifecycle(unittest.TestCase):
             ),
             patch.object(self.p["life"], "absent", return_value=False),
         ):
-            with self.assertRaisesRegex(self.p["StartupError"], "gateway socket"):
+            with self.assertRaisesRegex(self.p["StartupError"], "gateway socket removal"):
                 with status(root, False):
                     pass
 

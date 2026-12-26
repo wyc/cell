@@ -153,7 +153,7 @@ cell run acme
 
 Enter the shared key at the hidden prompt. Cell saves it as plaintext in `/opt/cell/keys/_near.provider.json` with mode `0600`. The first run asks you to review the verified deployment before approving it for this installation. Type `trust` only if you accept those measurements. Subsequent runs use the saved approval until the deployment changes.
 
-Alternatively use `cell model auth near --opencode` if OpenCode on the Linux host has a saved NEAR key. Your Mac’s OpenCode settings do not transfer over SSH. Existing per-cell credentials retain priority. Use `cell model auth near --cell acme` for a dedicated key. See [shared NEAR credentials](../README.md#shared-near-credentials).
+Alternatively use `cell model auth near --opencode` if OpenCode on the Linux host has a saved NEAR key. Your Mac’s OpenCode settings do not transfer over SSH. Existing per-cell credentials retain priority. Use `cell model auth near --cell acme` for a dedicated key. See [shared NEAR credentials](GUIDE.md#shared-near-credentials).
 
 As an ordinary user, `./scripts/check-linux` checks the Python adapters, separate Bubblewrap namespaces, broker channel and TLS catalog. Set `CELL_TEST_PYTHON` to a Python 3.12+ interpreter with cryptography if the service environment is absent.
 

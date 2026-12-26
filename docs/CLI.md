@@ -1,4 +1,4 @@
-# Cell 4.32.0-rc.1 CLI
+# Cell 4.32.0-rc.2 CLI
 
 Install from the repository with `sudo ./setup-host.sh` between sessions. Check `cell --version` before using the new commands. The cell storage schema stays at v3.
 
@@ -46,11 +46,13 @@ printf 'one two three\n' | cell run reading --incognito --exec wc -w
 
 ### If a checkpoint fails
 
-Keep ordinary data under `~/work` and deliverables under `~/out` inside the worker. Keep scratch files in `/tmp`. The [workspace limits](../README.md#projects-and-chats) exclude links, executable files, hidden paths and reserved names. On a rejected interactive shell save, Cell offers to reopen Bash with the same work and outbox in the current VM. A new Bash process has fresh temporary storage. Cell asks before revealing an identified path. Fix the issue and exit again, or decline to keep the last validated save. Unsaved edits can be lost.
+Keep ordinary data under `~/work` and deliverables under `~/out` inside the worker. Keep scratch files in `/tmp`. The [workspace limits](GUIDE.md#projects-and-chats) exclude links, executable files, hidden paths and reserved names. On a rejected interactive shell save, Cell offers to reopen Bash with the same work and outbox in the current VM. A new Bash process has fresh temporary storage. Cell asks before revealing an identified path. Fix the issue and exit again, or decline to keep the last validated save. Unsaved edits can be lost.
 
 An interactive chat can also offer an offline repair shell after the model connection closes. Batch runs skip that prompt. When work validation fails, Cell independently checks the final outbox and retains a valid report as an encrypted draft. If that check fails, any earlier valid draft remains. Cell keeps verified completed turns and withholds automatic releases. A storage or authentication error requires separate investigation.
 
 ## Live status and interrupted saves
+
+**Long sessions.** From RC2, all supervised runs can continue past 24 hours, including incognito. Keep the launcher running. Exit idle sessions explicitly. After an interruption, see [session recovery](GUIDE.md#session-recovery).
 
 At launch, Cell warns when the saved workspace uses at least 90% of its byte or path allowance. It reports any sessions with deferred chats. These checks use the same authenticated index as the launch.
 
@@ -124,7 +126,7 @@ Workspace encryption requires no setup. Use `cell workspace ls reading` to check
 
 A normal run opens the most recently active chat. Use OpenCode’s session picker for other chats. They share the project’s files. `--fresh` skips prior chats and keeps the files. `--incognito` starts with neither and skips normal saves. Pipe private tasks through stdin so the prompt stays out of process arguments.
 
-See [export files](../README.md#export-files) for plaintext retrieval and the migration from `run --output`.
+See [export files](GUIDE.md#export-files) for plaintext retrieval and the migration from `run --output`.
 
 ## Model and maintenance choices
 
@@ -145,9 +147,9 @@ reading  kimi   Override (1Password)
 Offline listing. API access was not tested.
 ```
 
-The listing omits keys and fingerprints. It checks local configuration without fetching linked keys or contacting NEAR. A broken override blocks launch even when a default is available. See [NEAR credentials](../README.md#shared-near-credentials).
+The listing omits keys and fingerprints. It checks local configuration without fetching linked keys or contacting NEAR. A broken override blocks launch even when a default is available. See [NEAR credentials](GUIDE.md#shared-near-credentials).
 
-- `cell model trust --provider near` reviews automatic software updates across all cells. Review the list of models and type `trust near` to approve, or press Return to cancel. See [automatic rotation](../README.md#automatic-near-rotation).
+- `cell model trust --provider near` reviews automatic software updates across all cells. Review the list of models and type `trust near` to approve, or press Return to cancel. See [automatic rotation](GUIDE.md#automatic-near-rotation).
 - `cell model set NAME SHORTCUT` selects an approved [NEAR model](PROVIDERS.md#near-model-compatibility) from `cell model ls` on a stopped, unused NEAR cell. Worker image restrictions still apply. If the cell holds data, use another cell or a disposable trial such as `cell run acme --incognito --model kimi`. A trial cannot retain receipts or output. `--model local` on a run requires a local cell.
 - `cell model test NAME` and `cell test inference NAME` send two billable synthetic requests. `cell test egress NAME` is offline.
 - `cell image build` prepares the private VM base. Worker images have [separate build recipes](../images/). `cell image rollback NAME` changes the worker. `cell system rollback NAME` restores a VM snapshot and workspace state.

@@ -265,6 +265,58 @@ class GuestLease(unittest.TestCase):
         self.runner["WORK"] = self.work
         self.proof = b"a" * 64
 
+    def test_backup_deadline_tracks_supervision_across_multiple_days(self):
+        lease = self.runner["workspace_lease"]
+        day = 24 * 3600
+        deadline = day
+        now = 0
+        restarts = 0
+
+        def systemctl(command, **kwargs):
+            nonlocal deadline, restarts
+            if command == ["/usr/bin/systemctl", "restart", "workspace-expiry.timer"]:
+                self.assertTrue(kwargs["check"])
+                self.assertLess(now, deadline)
+                deadline = now + day
+                restarts += 1
+
+        with (
+            patch.dict(self.runner, lease_now=lambda: now),
+            patch("subprocess.run", new=systemctl),
+        ):
+            lease("lease-arm", self.proof)
+            # Advance a synthetic guest clock just inside the five-minute limit.
+            for now in range(290, 2 * day + 290, 290):
+                lease("lease-renew", self.proof)
+            self.assertGreater(now, 2 * day)
+            self.assertEqual(deadline, now + day)
+            self.assertEqual(restarts, now // 290)
+            now += 1
+            with self.assertRaises(ValueError):
+                lease("lease-renew", b"b" * 64)
+            now += 299
+            with self.assertRaises(ValueError):
+                lease("lease-renew", self.proof)
+            self.assertEqual(deadline, now - 300 + day)
+
+    def test_failed_watcher_check_never_rearms_backup(self):
+        lease = self.runner["workspace_lease"]
+        with patch("subprocess.run"):
+            lease("lease-arm", self.proof)
+        with patch("subprocess.run", side_effect=subprocess.CalledProcessError(3, "systemctl")) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                lease("lease-renew", self.proof)
+            self.assertEqual(run.call_count, 1)
+            self.assertIn("is-active", run.call_args.args[0])
+
+    def test_egress_check_rejects_unchanged_timer(self):
+        with (
+            patch("subprocess.run"),
+            patch("subprocess.check_output", return_value=b"100\n"),
+            self.assertRaisesRegex(RuntimeError, "did not rearm"),
+        ):
+            self.runner["check_lease_timer"]()
+
     def test_lease_is_bound_to_guest_and_cannot_be_revived(self):
         lease = self.runner["workspace_lease"]
         with patch("subprocess.run"), patch("time.clock_gettime", return_value=10):

@@ -19,7 +19,7 @@ The [network report](NETWORK.md) checks effective Lima settings without sending 
 
 `cell model trust acme --live` requests fresh hardware evidence and compares the returned deployment with the saved rules. It sends the configured model name and a nonce. It requires no provider credential or prompt. It never saves pins. A missing approval, a mismatch or a failed verification returns a nonzero status. A mismatch on the selected deployment does not establish the status of other provider instances.
 
-Automatic rotation is a separate administrator decision. [Enrollment](../README.md#automatic-near-rotation) accepts any hardware-verified deployment for the two named routes. Both compose and launch digests remain mandatory. In this mode the baseline is informational. A live status of `accepted` indicates hardware verification under the standing approval. Policy digests distinguish these records from earlier exact-pin records. Historical pins cannot authorize a new request. An automatic policy also accepts a previously used software version if it can still pass fresh verification.
+Automatic rotation is a separate administrator decision. [Enrollment](GUIDE.md#automatic-near-rotation) accepts any hardware-verified deployment for the two named routes. Both compose and launch digests remain mandatory. In this mode the baseline is informational. A live status of `accepted` indicates hardware verification under the standing approval. Policy digests distinguish these records from earlier exact-pin records. Historical pins cannot authorize a new request. An automatic policy also accepts a previously used software version if it can still pass fresh verification.
 
 The standard approval retains the two compose hash lists. For a reviewed installation an administrator can also include a nonempty `deployments` array in the applicable model's policy object. Each item contains exactly four lowercase 64-character hex digests.
 
@@ -115,7 +115,7 @@ An included directory is eligible for backup. Confirm destination encryption, ac
 
 Use the [release qualification and rollback procedure](RELEASE.md) for an RC. It checks the installed runtime against the checkout before starting pilot VMs.
 
-Use `bash scripts/check-release.sh` in the repo to run the offline suite on macOS with the installed Python environment, local model build dependencies and local OpenCode. Repeat [the disposable pilot checks](../README.md#offline-pilot-checks) for each candidate release. The suite uses no production prompts or provider keys.
+Use `bash scripts/check-release.sh` in the repo to run the offline suite on macOS with the installed Python environment, local model build dependencies and local OpenCode. Repeat [the disposable pilot checks](GUIDE.md#offline-pilot-checks) for each candidate release. The suite uses no production prompts or provider keys.
 
 New builds use the NodeSource [signed APT repository](https://github.com/nodesource/distributions/blob/master/scripts/deb/setup_22.x) with Node.js 22.24.0-1nodesource1. The build fetches its repository key over HTTPS. It checks the OpenCode 2.4.3 CLI tarball against the SHA-512 value from cached npm metadata. The guest records installed package versions and its executable digest in `/var/lib/cell-build`. Older bases lack this inventory. Ubuntu updates, the Lima image, repository key delivery and npm platform dependencies still affect a clean rebuild. Retain the actual reviewed image. Byte-identical regeneration has not been established.
 

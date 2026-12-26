@@ -10,11 +10,11 @@ On macOS the VM process sandbox restricts outbound TCP to the loopback managemen
 
 During Linux sessions, Lima sees a read-only resolver file pointing to loopback. Cell mounts it with [Bubblewrap](https://manpages.ubuntu.com/manpages/noble/man1/bwrap.1.html) after masking the host's `/run`, so Ubuntu's resolver symlink works without exposing the host's resolver sockets. The VM helper checks the file before accepting commands. The separate inference broker uses the host's DNS configuration.
 
-**Incognito changes retention.** A hosted model can still receive prompts, files quoted in tool output and other context. For local inference use a local Qwen cell with `--local-only`. See [what survives a run](../README.md#choose-what-to-keep).
+**Incognito changes retention.** A hosted model can still receive prompts, files quoted in tool output and other context. For local inference use a local Qwen cell with `--local-only`. See [what survives a run](GUIDE.md#choose-what-to-keep).
 
 ## Read-only mounts
 
-By default Cell rejects all host directory shares. On macOS, each `--mount [NAME=]DIR[:ro]` explicitly authorizes one directory for the lifetime of a single disposable VM. The option works with `cell run` and [offline checks](../README.md#read-a-live-library-on-macos). The idle VM has no share, so a run with mounts always starts cold. Cell rejects `--keep-warm` with this option.
+By default Cell rejects all host directory shares. On macOS, each `--mount [NAME=]DIR[:ro]` explicitly authorizes one directory for the lifetime of a single disposable VM. The option works with `cell run` and [offline checks](GUIDE.md#read-a-live-library-on-macos). The idle VM has no share, so a run with mounts always starts cold. Cell rejects `--keep-warm` with this option.
 
 - Select a directory beneath the operator’s local home in `/Users`. Cell expands relative paths and `~/` before handing off to the service account. Parent traversal is rejected. Use simple letters, digits, spaces, periods, hyphens or underscores in the root path. Document names can be multilingual.
 - Use a unique name beginning with an ASCII letter or digit and containing only letters, digits, periods, underscores or hyphens. The default is the directory basename. For a folder with spaces in its name, use a label such as `-m papers="$HOME/My Papers"`. Host directories cannot overlap. The guest sees the mount name. No writable or copy-on-write mode is available.

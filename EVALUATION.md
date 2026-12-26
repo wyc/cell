@@ -1,6 +1,6 @@
 # Cell v1 readiness review
 
-> Historical findings from the original installation. File names and line numbers below refer to that revision. See the [current operator guide](README.md) and [v3 pilot checklist](docs/research/LOCAL-CELL.md) for the updated implementation and outstanding checks.
+> Historical findings from the original installation. File names and line numbers below refer to that revision. See the [current operator guide](docs/GUIDE.md) and [v3 pilot checklist](docs/research/LOCAL-CELL.md) for the updated implementation and outstanding checks.
 
 18 December 2026 · Single-operator Mac · Lima 2.2.1 · mitmproxy 12.3.1
 

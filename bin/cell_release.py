@@ -10,7 +10,7 @@ from cell_audit import unpack
 from cell_store import read
 
 # Software releases and persisted cell format evolve independently.
-VERSION = "4.32.0-rc.1"
+VERSION = "4.32.0-rc.2"
 TEMPLATE_NAMES = ("acme", "folio", "purple")
 CELL_SCHEMA = 3
 

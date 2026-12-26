@@ -1,5 +1,11 @@
 # Cell releases
 
+## Cell 4.32.0-rc.2 · Unreleased
+
+- Keep supervised sessions running across the 24-hour boundary, including incognito, shell and command runs. Preserve the five-minute guest lease and rearm the independent backup timer on renewal.
+- Check timer reactivation in `cell test egress NAME` and clarify which cleanup action was unconfirmed.
+- Move detailed instructions into the [operator guide](docs/GUIDE.md). Start with a model-free example in the [README](README.md).
+
 ## Cell 4.32.0-rc.1 · 2026-12-24
 
 - Use one cell name for creation, resume, recovery and export. Keep `-w` available for existing named workspaces without moving or rekeying them.

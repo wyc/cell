@@ -1,4 +1,4 @@
-# Cell 4.32.0-rc.1
+# Cell 4.32.0-rc.2
 
 This is a macOS pilot candidate. The version identifies the code. A qualification report describes one checkout and host at a particular time. Linux remains experimental and has its own `scripts/validate-linux` checks.
 
@@ -16,7 +16,7 @@ For a full macOS pilot run, exit sessions and stop standby VMs first. Leave `acm
 
 ```sh
 sudo ./setup-host.sh &&
-  ./scripts/qualify-release --vm --inference --report "rc1-$(date +%Y%m%d-%H%M%S).json"
+  ./scripts/qualify-release --vm --inference --report "rc2-$(date +%Y%m%d-%H%M%S).json"
 ```
 
 To skip paid inference, use `./scripts/qualify-release --vm` after installation. Both commands include the offline checks. A VM-only pass leaves inference unverified and `qualified` false.

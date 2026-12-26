@@ -12,7 +12,7 @@
 
 The source tree contains a v3 pilot. Checkmarks below cover code and offline fixtures only. The installed Acme instance is unchanged. The new base, macOS sandbox profiles, provider checks, interactive terminal handoff, forced VM shutdown and physical storage inspection still require a disposable pilot.
 
-New v3 cells checkpoint approved files. Native OpenCode conversation import is unverified. Chat restoration stays disabled by default. A synthetic cell created with `--pilot-chat` can test a bounded text projection from the verified workspace trace. See `bin/cell_chat.py` and `tests/test_mode_flow.py`. This does not restore native client sessions. Private packages are sealed while RAM is live and published only after cleanup and VM stop. See the [operator guide](../../../README.md) for the implemented CLI and limits.
+New v3 cells checkpoint approved files. Native OpenCode conversation import is unverified. Chat restoration stays disabled by default. A synthetic cell created with `--pilot-chat` can test a bounded text projection from the verified workspace trace. See `bin/cell_chat.py` and `tests/test_mode_flow.py`. This does not restore native client sessions. Private packages are sealed while RAM is live and published only after cleanup and VM stop. See the [operator guide](../../GUIDE.md) for the implemented CLI and limits.
 
 ## Global constraints
 

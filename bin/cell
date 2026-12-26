@@ -3228,21 +3228,21 @@ def cleanup_status(root, private, *, registered=True):
     finally:
         if registered or (root / "config.json").is_file():
             failing = sys.exc_info()[0] is not None
-            checks = {"named VM stopped": None, "gateway socket absent": None}
+            checks = {"named VM shutdown": None, "gateway socket removal": None}
             if private:
-                checks["disposable VM removed"] = None
+                checks["disposable VM removal"] = None
             try:
                 with life.budget():
                     inventory = vm_states()
-                    checks["named VM stopped"] = (
+                    checks["named VM shutdown"] = (
                         inventory.get(vm_name(root.name)) == "Stopped"
                     )
-                    checks["gateway socket absent"] = life.absent(
+                    checks["gateway socket removal"] = life.absent(
                         cell_quota.address(HOME, root.name)
                     )
                     if private:
                         vm = vm_name(private_vm(root, cfg(root)).name)
-                        checks["disposable VM removed"] = (
+                        checks["disposable VM removal"] = (
                             vm not in inventory and life.absent(HOME / "lima" / vm)
                         )
             except (OSError, ValueError, subprocess.SubprocessError):

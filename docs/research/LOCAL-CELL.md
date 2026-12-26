@@ -17,13 +17,13 @@ The [original evaluation](../../EVALUATION.md) contains the old fixtures and out
 
 ## Repeatable diagnostics
 
-Use [the installed pilot checks](../../README.md#offline-pilot-checks) to exercise normal discard, interruption after synthetic writes, host network controls and two simultaneous cells. [The scanner](../../bin/cell_checks.py) covers allocated disk extents and surviving changed files. [The network check](../../bin/cell_network.py) compares two boots with the same guest rules and a different host permission. [The gateway smoke test](../../tests/diagnostics_smoke.py) exercises crossed TLS pins and tokens without VMs.
+Use [the installed pilot checks](../GUIDE.md#offline-pilot-checks) to exercise normal discard, interruption after synthetic writes, host network controls and two simultaneous cells. [The scanner](../../bin/cell_checks.py) covers allocated disk extents and surviving changed files. [The network check](../../bin/cell_network.py) compares two boots with the same guest rules and a different host permission. [The gateway smoke test](../../tests/diagnostics_smoke.py) exercises crossed TLS pins and tokens without VMs.
 
 Use `cell inspect NAME` during a real session for fixed counters and the startup acknowledgement. These counters reset on exit. The acknowledgement is a startup observation, and the network check measures a specific path. Keep wider checks below in the release review.
 
 ## Pilot evidence to collect
 
-Use only synthetic material, separate service paths and disposable credentials. Keep the existing installation available for recovery. Follow the [operator guide](../../README.md#verification) for commands. Record the build identity, host and Lima versions, base marker, policy digest, test date, expected result and observed result. Keep the record free of prompts and credentials.
+Use only synthetic material, separate service paths and disposable credentials. Keep the existing installation available for recovery. Follow the [operator guide](../GUIDE.md#verification) for commands. Record the build identity, host and Lima versions, base marker, policy digest, test date, expected result and observed result. Keep the record free of prompts and credentials.
 
 | Question | Local evidence | Remaining live check |
 | --- | --- | --- |

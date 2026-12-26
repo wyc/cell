@@ -32,7 +32,7 @@ The [NEAR report specification](https://docs.near.ai/cloud/verification/cloud-ap
 
 ### Trying hosted Qwen Abliterated
 
-If you already have a four-pin 1214 administrator policy and want [automatic rotation](../README.md#automatic-near-rotation), close all cells and run `cell model trust --provider near` once. The first command below checks live evidence without a key or prompt. The second opens an interactive disposable session using Acme's NEAR billing account.
+If you already have a four-pin 1214 administrator policy and want [automatic rotation](GUIDE.md#automatic-near-rotation), close all cells and run `cell model trust --provider near` once. The first command below checks live evidence without a key or prompt. The second opens an interactive disposable session using Acme's NEAR billing account.
 
 ```sh
 cell model trust --model qwen-abliterated --live &&
@@ -128,7 +128,7 @@ Choose an exact ID from the [NEAR model catalog](https://near.ai/models). Only m
 cell model trust --model near/ORG/MODEL --live --json
 ```
 
-This checks the deployment without submitting prompts or a key. An unapproved deployment prints observations and exits nonzero. Review them independently. Preserve existing entries in the [administrator policy](../README.md#administrator-policy) and add a separate entry keyed by `ORG/MODEL`, without the `near/` prefix. Pin the model and gateway compose values and use `deployments` to restrict the exact combinations of `compose`, `gateway`, `modelLaunch` and `gatewayLaunch`. Never copy another model's measurements. Repeat the live check and require `match` before use.
+This checks the deployment without submitting prompts or a key. An unapproved deployment prints observations and exits nonzero. Review them independently. Preserve existing entries in the [administrator policy](GUIDE.md#administrator-policy) and add a separate entry keyed by `ORG/MODEL`, without the `near/` prefix. Pin the model and gateway compose values and use `deployments` to restrict the exact combinations of `compose`, `gateway`, `modelLaunch` and `gatewayLaunch`. Never copy another model's measurements. Repeat the live check and require `match` before use.
 
 ```sh
 cell new pilotnear --model near/ORG/MODEL

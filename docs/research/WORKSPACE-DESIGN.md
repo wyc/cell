@@ -70,7 +70,7 @@ The 4.26.0 macOS pilot used the base worker with 4 CPUs and 8 GiB of RAM. First 
 ## Evidence to collect before changing a boundary
 
 - Exercise normal resume, a second chat, `--fresh`, Incognito and interrupted exit with synthetic markers. Verify the visible OpenCode conversation and next model context separately. Check that exit restores the terminal without printing the title or resume command.
-- Use [offline pilot checks](../../README.md#offline-pilot-checks) on disposable, credential-free pilots. Include network, concurrent isolation, normal teardown and forced interruption. The interruption test deliberately stops a VM. Never point it at real work.
+- Use [offline pilot checks](../GUIDE.md#offline-pilot-checks) on disposable, credential-free pilots. Include network, concurrent isolation, normal teardown and forced interruption. The interruption test deliberately stops a VM. Never point it at real work.
 - Record release, host OS and architecture, worker pin, mode, failure point, inspected locations and exclusions. [Storage checks](../../bin/cell_checks.py) look for known marker representations in selected locations. Absence there supports only that bounded claim. Keep personal paths, transcripts, identifiers and secrets out of research notes.
 
 Update the review date, behavior and test evidence together when a recommendation ships. Keep untested Linux and live-provider claims visible in the [roadmap](../../ROADMAP.md).

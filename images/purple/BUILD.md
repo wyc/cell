@@ -62,7 +62,7 @@ cell export purple --private SESSION_ID report.md "$HOME/project-review.md"
 
 The input is visible to the command worker. Model requests can include tool results. Existing gateway and report checks still apply and cannot guarantee detection of all secrets. The older `scripts/review-purple` tar helper keeps its filtered selection.
 
-**Output scope.** Ask the agent to write files under `/home/agent/out`. After a normal exit, run `cell export purple --list` to see paths. Use `cell export purple ./results` to copy everything recursively or `cell export purple report.md ./review.md` for one file. The destination must be new. Treat the resulting files as untrusted, including hidden configuration. See [export files](../../README.md#export-files).
+**Output scope.** Ask the agent to write files under `/home/agent/out`. After a normal exit, run `cell export purple --list` to see paths. Use `cell export purple ./results` to copy everything recursively or `cell export purple report.md ./review.md` for one file. The destination must be new. Treat the resulting files as untrusted, including hidden configuration. See [export files](../../docs/GUIDE.md#export-files).
 
 ## Build from scratch
 

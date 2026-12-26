@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 WORK = Path("/run/workspace")
-RUNTIME_VERSION = "4.32.0-rc.1"
+RUNTIME_VERSION = "4.32.0-rc.2"
 MODULE_HELPER = Path("/proc/sys/kernel/modprobe")
 MODULE_LOCK = Path("/proc/sys/kernel/modules_disabled")
 SCRATCH_GIB = 2
@@ -119,7 +119,8 @@ def mount_workspace(verify):
     )
     check_ram()
     if not verify:
-        # Last resort when the host disappears before it can stop the VM.
+        # Protect setup even before the watchdog has armed the short lease.
+        # Only a live, authenticated renewal moves this fallback deadline.
         subprocess.run(
             [
                 "/usr/bin/systemd-run",
@@ -163,7 +164,7 @@ def workspace_lease(mode, proof):
             check=True,
             timeout=5,
         )
-    else:
+    elif mode == "lease-renew":
         with path.open("r+") as marker:
             fcntl.flock(marker, fcntl.LOCK_EX)
             expected, expires = json.load(marker)
@@ -173,12 +174,50 @@ def workspace_lease(mode, proof):
             marker.seek(0)
             json.dump([expected, now + LEASE_SECONDS], marker)
             marker.truncate()
+    else:
+        raise ValueError("invalid lease operation")
     subprocess.run(
         ["/usr/bin/systemctl", "is-active", "--quiet", "workspace-lease.service"],
         stdin=subprocess.DEVNULL,
         check=True,
         timeout=3,
     )
+    if mode == "lease-renew":
+        # OnActiveSec runs from timer activation. Keep the independent
+        # poweroff armed if the guest lease watcher itself ever hangs.
+        subprocess.run(
+            ["/usr/bin/systemctl", "restart", "workspace-expiry.timer"],
+            stdin=subprocess.DEVNULL,
+            check=True,
+            timeout=3,
+        )
+
+
+def check_lease_timer():
+    """Exercise the actual transient timer during the offline egress check."""
+
+    def activation():
+        return int(
+            subprocess.check_output(
+                [
+                    "/usr/bin/systemctl",
+                    "show",
+                    "--value",
+                    "--property=ActiveEnterTimestampMonotonic",
+                    "workspace-expiry.timer",
+                ],
+                stdin=subprocess.DEVNULL,
+                timeout=3,
+            )
+        )
+
+    proof = os.urandom(32).hex().encode()
+    workspace_lease("lease-arm", proof)
+    before = activation()
+    workspace_lease("lease-renew", proof)
+    if not 0 < before < activation():
+        raise RuntimeError("guest expiry timer did not rearm")
+    print("PASS guest lease renewed and backup timer rearmed", flush=True)
 
 
 def watch_lease():
@@ -1670,6 +1709,8 @@ def launch(agent, mode, args):
     config = json.loads(secret.read_bytes())
     check_command(config, mode, args)
     secret.unlink()
+    if mode == "test":
+        check_lease_timer()
     chat = config["chat"]
     routed = mode == "work" and not args and config["mode"] in ("resume", "fresh")
     worker_chat = chat and not routed

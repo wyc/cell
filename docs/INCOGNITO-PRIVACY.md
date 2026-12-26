@@ -1,6 +1,6 @@
-# Incognito privacy in Cell 4.32.0-rc.1
+# Incognito privacy in Cell 4.32.0-rc.2
 
-The [retention table](../README.md#choose-what-to-keep) lists the current defaults. This update addresses the December 19 review of 4.5.0. Existing exports, receipts and keys remain intact.
+The [retention table](GUIDE.md#choose-what-to-keep) lists the current defaults. This update addresses the December 19 review of 4.5.0. Existing exports, receipts and keys remain intact.
 
 The service keeps empty coordination files under `logs/locks`. A stop request uses a shared lock on a per-cell `.stopping` file. Its existence alone says nothing about a pending stop. The launcher uses byte-range locks on an empty `.phase` file for progress. Kernel locks disappear on process exit. Filenames, filesystem times and a leftover empty file can reveal activity. Incognito publishes no saved workspace or autosave details.
 
@@ -42,7 +42,7 @@ The outbox lives on guest tmpfs. The guest reads final files through pinned desc
 
 `cell export NAME --private ID DEST` checks package authentication, cell generation, session, manifest and file digests. The operator process receives the complete outbox in memory and selects the requested file or subtree locally. The output is untrusted and may contain secrets or active configuration. Destination and source arguments may appear in shell history and process listings.
 
-A handled interruption unwinds staging. A power loss or uncatchable kill during publication can leave a private `.cell-*` directory beside the destination. See [export files](../README.md#export-files).
+A handled interruption unwinds staging. A power loss or uncatchable kill during publication can leave a private `.cell-*` directory beside the destination. See [export files](GUIDE.md#export-files).
 
 ## Disposable VMs
 
@@ -50,7 +50,7 @@ On macOS and Linux, [Incognito](../bin/cell) uses a disposable VM cloned from th
 
 The launcher starts a [watchdog](../bin/cell_watchdog.py) before VM allocation. A private socket signals launcher exit independently of model traffic. The watchdog shares the cell lock and checks the generation before recovery. A disposable directory carries an ownership marker tied to its generation, filesystem and inode. It contains no prompts, credentials or chat identifiers. It remains with the clone if removal fails.
 
-After workspace preparation, the guest starts a five-minute lease in tmpfs before input staging. The watchdog renews it every 30 seconds. The relay checks expiry before connecting, and the guest requests shutdown on expiry. The existing 24-hour limit still applies. A suspended guest may stop counting time during host sleep. Simultaneous loss of the host and watcher can leave disk files until the next launch or `cell system gc --apply`. Preview with `cell system gc` first. The collector leaves unidentified or unmarked storage alone.
+After workspace preparation, the guest starts a five-minute lease in tmpfs before input staging. The watchdog renews it every 30 seconds. The relay checks expiry before connecting, and the guest requests shutdown on expiry. Each accepted renewal also restarts the independent 24-hour backup timer. Supervised sessions can remain active indefinitely, including an idle incognito terminal. Exit explicitly when finished. A suspended guest may stop counting time during host sleep. Simultaneous loss of the host and watcher can leave disk files until the next launch or `cell system gc --apply`. Preview with `cell system gc` first. The collector leaves unidentified or unmarked storage alone.
 
 A private run does not erase the operator's input files, credentials, terminal recordings, backups, host paging, snapshots or diagnostics. The host administrator remains trusted.
 

@@ -8,7 +8,7 @@ The historical report for `deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated` rec
 
 Two experiments explain an apparent conflict in the original notes. The earlier unencrypted streaming route produced a gateway signature. The later encrypted v4 test authenticated eleven streamed frames and a terminal record, then verified a model-provider signature over the outer response bytes. The older plugin permitted plaintext fallback. Cell accepts only the encrypted path and requires a `provider_tee` receipt for streaming and non-streaming work.
 
-These observations describe the research runs. They supply no trusted measurements for a new installation. For the default model, an operator can [approve a measured deployment on first use](../../README.md#model-approval) after the hardware checks. This trusts the current NEAR deployment and requires explicit confirmation before saving its fingerprints. A root-owned policy takes priority and supports independent review. The inference worker enforces the resulting pins in either case.
+These observations describe the research runs. They supply no trusted measurements for a new installation. For the default model, an operator can [approve a measured deployment on first use](../GUIDE.md#model-approval) after the hardware checks. This trusts the current NEAR deployment and requires explicit confirmation before saving its fingerprints. A root-owned policy takes priority and supports independent review. The inference worker enforces the resulting pins in either case.
 
 ## What the locked worker checks
 
