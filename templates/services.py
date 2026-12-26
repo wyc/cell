@@ -1,0 +1,239 @@
+"""Optional guest-only development services. The operator controls all image pins."""
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import time
+
+PINS = Path("/etc/cell-services.json")
+ENGINE = Path("/run/cell-engine")
+UNIT = "cell-services.service"
+DOCKER = ["/usr/bin/docker", "--host", "unix:///run/cell-engine/engine.sock"]
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/run/cell-engine"}
+SPECS = {
+    "redis": ("redis:7-bookworm", 6379, "/data", ["redis-cli", "ping"]),
+    "postgres": (
+        "postgres:16-bookworm",
+        5432,
+        "/var/lib/postgresql/data",
+        ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
+    ),
+}
+
+
+def unique(items):
+    if len(dict(items)) != len(items):
+        raise ValueError("Duplicate service setting")
+    return dict(items)
+
+
+def pins(raw):
+    if len(raw) > 4096:
+        raise ValueError("Service file too large")
+    spec = json.loads(raw, object_pairs_hook=unique)
+    if (
+        not isinstance(spec, dict)
+        or set(spec) != {"services"}
+        or not isinstance(spec["services"], dict)
+    ):
+        raise ValueError("Expected a services object")
+    result = {}
+    for name, conf in spec["services"].items():
+        if (
+            name not in SPECS
+            or not isinstance(conf, dict)
+            or set(conf) != {"image"}
+            or not isinstance(conf["image"], str)
+            or not re.fullmatch(SPECS[name][0] + r"@sha256:[0-9a-f]{64}", conf["image"])
+        ):
+            raise ValueError(
+                "Expected a pinned Redis or Postgres service with only an image"
+            )
+        result[name] = conf["image"]
+    return result
+
+
+def engine():
+    return [
+        "/usr/bin/systemd-run",
+        "--quiet",
+        "--collect",
+        "--unit=" + UNIT,
+        "-p",
+        "PrivateNetwork=yes",
+        "-p",
+        "KillMode=control-group",
+        "-p",
+        "Delegate=yes",
+        "-p",
+        "TimeoutStopSec=15",
+        "/usr/bin/dockerd",
+        "--host=unix:///run/cell-engine/engine.sock",
+        "--exec-root=/run/cell-engine/exec",
+        "--data-root=/var/lib/cell-engine",
+        "--storage-driver=vfs",
+        "--bridge=none",
+        "--iptables=false",
+        "--ip6tables=false",
+        "--ip-forward=false",
+        "--ip-masq=false",
+        "--userland-proxy=false",
+        "--log-driver=none",
+        "--group=root",
+        "--pidfile=/run/cell-engine/daemon.pid",
+    ]
+
+
+def run_args(name, image, leader):
+    _, _, volume, _ = SPECS[name]
+    args = [
+        "run",
+        "--detach",
+        "--rm",
+        "--pull=never",
+        "--name=cell-" + name,
+        "--network=" + ("container:cell-" + leader if leader else "none"),
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--user=999:999",
+        "--memory=768m",
+        "--memory-swap=768m",
+        "--cpus=1",
+        "--pids-limit=128",
+        "--log-driver=none",
+        "--no-healthcheck",
+        "--tmpfs=/tmp:rw,nodev,nosuid,noexec,size=64m",
+        "--tmpfs="
+        + volume
+        + ":rw,nodev,nosuid,noexec,uid=999,gid=999,mode=0700,size=384m",
+    ]
+    if name == "postgres":
+        args += [
+            "--tmpfs=/var/run/postgresql:rw,nosuid,nodev,noexec,uid=999,gid=999,size=4m",
+            "--env=POSTGRES_HOST_AUTH_METHOD=trust",
+        ]
+    args.append(image)
+    if name == "redis":
+        args += [
+            "redis-server",
+            "--bind",
+            "127.0.0.1",
+            "--save",
+            "",
+            "--appendonly",
+            "no",
+        ]
+    else:
+        args += ["postgres", "-c", "listen_addresses=127.0.0.1"]
+    return args
+
+
+def docker(*args, check=True):
+    return subprocess.run(
+        [*DOCKER, *args],
+        cwd="/",
+        env=ENV,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=20,
+        check=check,
+    )
+
+
+def wait_ready(*args):
+    deadline = time.monotonic() + 40
+    while docker(*args, check=False).returncode:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Guest service readiness timed out")
+        time.sleep(0.3)
+
+
+def start(work, names, approved):
+    if not names or len(set(names)) != len(names) or not set(names) <= approved.keys():
+        raise ValueError("Unsupported service selection")
+    installed = pins(PINS.read_bytes()) if PINS.exists() else {}
+    if any(installed.get(name) != approved[name] for name in names):
+        raise ValueError("Service image unavailable. Refresh the service-enabled base")
+    ENGINE.mkdir(mode=0o700)
+    (work / "engine").touch(exist_ok=False)
+    subprocess.run(engine(), check=True, timeout=20)
+    wait_ready("info")
+    for i, name in enumerate(names):
+        docker(*run_args(name, approved[name], names[0] if i else None))
+        wait_ready("exec", "cell-" + name, *SPECS[name][3])
+
+    # systemd can hide the engine's namespace mounts from the guest. Resolve
+    # the running leader through Docker, then pin its netns identity for joins.
+    def leader_pid():
+        raw = docker(
+            "inspect", "--format={{.State.Pid}}", "cell-" + names[0]
+        ).stdout.strip()
+        if not re.fullmatch(rb"[1-9][0-9]{0,7}", raw) or int(raw) <= 1:
+            raise RuntimeError("Service is not running")
+        return int(raw)
+
+    pid = leader_pid()
+    key = f"/proc/{pid}/ns/net"
+    inode = os.stat(key).st_ino
+    if leader_pid() != pid:
+        raise RuntimeError("Service process changed")
+    target = work / "service-net"
+    target.touch(mode=0o600, exist_ok=False)
+    # Persist the verified path only in this session's root-owned scratch area.
+    target.write_text(json.dumps([pid, inode, names]))
+    with network(work):
+        for name in names:
+            with socket.create_connection(("127.0.0.1", SPECS[name][1]), timeout=3):
+                pass
+
+
+def selected(work):
+    state = work / "service-net"
+    return json.loads(state.read_bytes())[2] if state.exists() else []
+
+
+@contextlib.contextmanager
+def network(work):
+    pid, inode, _ = json.loads((work / "service-net").read_bytes())
+    key = f"/proc/{int(pid)}/ns/net"
+    original = os.open("/proc/self/ns/net", os.O_RDONLY)
+    try:
+        if (
+            os.stat(key).st_ino != inode
+            or os.fstat(original).st_ino == inode
+            or os.stat("/proc/1/ns/net").st_ino == inode
+        ):
+            raise RuntimeError("Invalid service namespace")
+        fd = os.open(key, os.O_RDONLY)
+        try:
+            if os.fstat(fd).st_ino != inode:
+                raise RuntimeError("Service namespace changed")
+            os.setns(fd, os.CLONE_NEWNET)
+        finally:
+            os.close(fd)
+        if [name for _, name in socket.if_nameindex()] != ["lo"]:
+            raise RuntimeError("Service network is not isolated")
+        yield
+    finally:
+        try:
+            os.setns(original, os.CLONE_NEWNET)
+        finally:
+            os.close(original)
+
+
+def stop(work):
+    if (work / "engine").exists():
+        subprocess.run(["/usr/bin/systemctl", "stop", UNIT], check=True, timeout=25)
+
+
+if __name__ == "__main__":
+    # Only the clean guest builder may fetch images, before any user data.
+    for ref in pins(Path(sys.argv[1]).read_bytes()).values():
+        print(ref)

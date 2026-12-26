@@ -11,7 +11,7 @@ from pathlib import Path
 
 TOOL = {
     "name": "shell",
-    "description": "Run a Bash command in /home/agent/work. Use this for all reading, searching, editing, and running code. Inputs in /input are read-only. Put deliverables in /home/agent/out. Each call starts a new shell. Limit 60 seconds.",
+    "description": "Run Bash in /project when attached, otherwise /home/agent/work. Use /scratch for discarded files and cell-job resources for disk and completed child usage. Use this for all reading, searching, editing, and running code. Inputs in /input are read-only. Put deliverables in /home/agent/out. Each call starts a new shell. Foreground limit 60 seconds and 64 KiB. For a long build or server, send a command beginning with cell-job start COMMAND. Use cell-job status (exit null means running), cell-job logs ID [BYTE_OFFSET] and cell-job stop ID. The last MiB per job is kept until eviction or exit. Keep servers in the foreground inside the job.",
     "inputSchema": {
         "type": "object",
         "properties": {"command": {"type": "string", "maxLength": 65536}},

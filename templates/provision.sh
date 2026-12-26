@@ -27,6 +27,29 @@ printf 'deb [signed-by=/usr/share/keyrings/cell-node.gpg] https://deb.nodesource
 apt-get update
 apt-get install -y --no-install-recommends nodejs=22.24.0-1nodesource1
 
+# Optional guest-only service engine. Only the clean image builder can pull.
+python3 -IB "$STAGE/services.py" "$STAGE/services.json" > "$STAGE/service-images"
+if test -s "$STAGE/service-images"; then
+  systemctl mask docker.service docker.socket containerd.service
+  apt-get install -y --no-install-recommends docker.io
+  install -m 600 "$STAGE/services.json" /etc/cell-services.json
+  install -d -m 700 /run/cell-engine
+  systemd-run --quiet --unit=cell-build-engine --collect -p Delegate=yes \
+    /usr/bin/dockerd --host=unix:///run/cell-engine/engine.sock \
+    --exec-root=/run/cell-engine/exec --data-root=/var/lib/cell-engine \
+    --storage-driver=vfs --bridge=none --iptables=false --ip-forward=false \
+    --ip-masq=false --group=root --pidfile=/run/cell-engine/daemon.pid
+  export DOCKER_HOST=unix:///run/cell-engine/engine.sock
+  deadline=$((SECONDS + 60))
+  until docker info >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )); then exit 1; fi
+    sleep 1
+  done
+  while read -r image; do docker pull "$image"; done < "$STAGE/service-images"
+  systemctl stop cell-build-engine
+  unset DOCKER_HOST
+fi
+
 # Agent user, no sudo.
 if ! id "$AGENT" >/dev/null 2>&1; then
   useradd -m -s /bin/bash "$AGENT"
@@ -76,7 +99,7 @@ chown -R "$AGENT:$AGENT" /home/$AGENT
 install -m 755 "$STAGE/cell-check" /usr/local/sbin/cell-check
 install -m 644 "$STAGE/tool_worker.py" "$STAGE/tool_mcp.py" /usr/local/sbin/
 install -m 700 "$STAGE/runner.py" /usr/local/sbin/workspace
-install -m 600 "$STAGE/work_paths.py" /usr/local/sbin/work_paths.py
+install -m 600 "$STAGE/work_paths.py" "$STAGE/services.py" /usr/local/sbin/
 install -D -m 755 "$STAGE/cell-session" /usr/local/libexec/check
 install -D -m 755 "$STAGE/cell-test" /usr/local/libexec/network-test
 install -m 644 "$STAGE/nftables.conf" /etc/nftables.conf

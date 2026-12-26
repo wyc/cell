@@ -48,7 +48,7 @@ class PublicCLI(unittest.TestCase):
         for command in surface.DAILY:
             with self.subTest(command=command):
                 check_synopsis(command.split()[0])
-        self.assertEqual(len(surface.DAILY), 7)
+        self.assertEqual(len(surface.DAILY), 8)
         self.assertEqual(len(surface.GROUPS), 10)
         self.assertNotIn("purge-receipts", root)
         self.assertNotIn("rekey", root)

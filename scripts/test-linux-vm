@@ -19,7 +19,7 @@ bin/cell_providers.py bin/cell_billing.py bin/cell_quota.py bin/cell_reader.py b
 bin/cell_release.py bin/cell_rotation.py bin/cell_stop.py bin/cell_watchdog.py bin/cell_lifecycle.py bin/cell_warm.py bin/cell_store.py bin/cell_workspace.py
 model/locked.mjs model/wire.mjs model/dcap.bundle.js model/near.bundle.mjs model/package.json
 images/acme/cell.toml images/folio/cell.toml images/purple/cell.toml
-templates/provision.sh templates/cell-check templates/cell-session templates/cell-test
+templates/provision.sh templates/services.py templates/services.json templates/cell-check templates/cell-session templates/cell-test
 templates/cell-verify templates/dnsmasq-cell.conf templates/nftables.conf
 templates/workbench.py templates/workbench-images.json templates/runner.py templates/tool_mcp.py templates/tool_worker.py templates/work_paths.py
 scripts/check-linux scripts/linux-lab scripts/linux-deps.sh scripts/install-linux scripts/install-linux-node scripts/validate-linux scripts/qualify-release docs/LOCAL.md scripts/stage-local.py scripts/install-status.py

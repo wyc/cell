@@ -51,6 +51,31 @@ for case in ("success", "controller failure", "busy"):
             try:
                 with start_tools(SimpleNamespace(pw_uid=os.getuid()), path, False):
                     assert children[0].poll() is None
+                    if case == "success":
+                        import time
+
+                        def invoke(command):
+                            with socket.socket(socket.AF_UNIX) as job:
+                                job.settimeout(5)
+                                job.connect(str(path / "link/socket"))
+                                job.sendall(command)
+                                job.shutdown(socket.SHUT_WR)
+                                with job.makefile("rb") as result:
+                                    return result.read(65538)
+
+                        assert (
+                            invoke(b"cell-job start printf ready && exec sleep 20")
+                            == b"\0job 1"
+                        )
+                        for _ in range(100):
+                            if invoke(b"cell-job logs 1").endswith(b"ready"):
+                                break
+                            time.sleep(0.01)
+                        else:
+                            raise AssertionError("No job output")
+                        assert b'"exit": null' in invoke(b"cell-job status")
+                        assert invoke(b"cell-job stop 1") == b"\0Stop requested"
+                        assert invoke(b"cell-job start exec sleep 20") == b"\0job 2"
                     with socket.socket(socket.AF_UNIX) as conn:
                         conn.settimeout(5)
                         conn.connect(str(path / "link/socket"))

@@ -4,6 +4,8 @@ Run OpenCode, a shell, or a single command in a disposable Linux VM. Give each p
 
 [Quick start](#first-cell-on-macos) · [Linux setup](docs/LOCAL.md#test-on-a-linux-host) · [CLI](docs/CLI.md) · [Operator guide](docs/GUIDE.md) · [Release checks](docs/RELEASE.md)
 
+[Development pilot](docs/DEVELOPMENT.md) covers editable snapshots, patch export, long builds, public file imports, optional guest services and custom worker layers. These checkout features still need live VM qualification.
+
 ## First cell on macOS
 
 Use a trusted checkout on an Apple silicon Mac with Lima, Python 3.12+ with SQLite serialization, and Node.js 24.22.1 or newer. You need administrator access to install and internet access for the first build. On Ubuntu 24.04 with KVM, follow the [experimental Linux instructions](docs/LOCAL.md#test-on-a-linux-host).

@@ -2,6 +2,16 @@
 
 Install from the repository with `sudo ./setup-host.sh` between sessions. Check `cell --version` before using the new commands. The cell storage schema stays at v3.
 
+## Development pilot
+
+```sh
+cell run example -m ./repo:cow --shell
+cell diff example
+cell export example --patch ./example.patch
+```
+
+Use the same source snapshot to resume. The agent works in a private copy at `/project`. The [development guide](DEVELOPMENT.md) explains temporary scratch space, job controls, one-file downloads, optional services and limits.
+
 ## One name per project
 
 ```sh
@@ -183,6 +193,7 @@ usage: cell [-i | --interactive]
 Everyday commands
   run NAME [PROMPT]          Resume a project or run one task
   new NAME                   Create with custom settings or a recipe
+  diff NAME                  Review editable project changes
   export NAME [SOURCE] DEST  Copy outbox files to a new path
   ls                         List cells and expiry dates
   inspect NAME               Show VM, isolation and inference status
@@ -215,8 +226,13 @@ options:
   --budget USD          cap estimated inference spend for this launch
   -m, --mount [NAME=]DIR[:ro]
                         mount a live directory read-only at /mnt/NAME on
-                        macOS. Defaults to the directory name. Repeat for more
-                        directories.
+                        macOS, or edit one isolated snapshot with DIR:cow at
+                        /project.
+  --service {redis,postgres}
+                        start a disposable service on worker loopback. Repeat
+                        for both.
+  --fetch HTTPS_URL     import one public file into /input/resource.bin before
+                        launch
   --keep-warm           preboot a clean macOS VM after this run for up to 10
                         minutes
   --model MODEL         require local, or try a NEAR shortcut or
@@ -253,6 +269,7 @@ cell new [-h] [--print-generation | --dry-run] [--key-store {local,file,1passwor
 cell run NAME [OPTIONS] [PROMPT]
 cell run NAME [OPTIONS] --shell
 cell run NAME [OPTIONS] --exec PROGRAM [ARG ...]
+cell diff NAME
 cell export NAME [SOURCE] DEST [OPTIONS] | cell export NAME --list
 cell ls [-h]
 cell inspect [-h] [--json] name

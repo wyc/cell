@@ -43,6 +43,12 @@ During Linux sessions, Lima sees a read-only resolver file pointing to loopback.
 
 **Incognito changes retention.** A hosted model can still receive prompts, files quoted in tool output and other context. For local inference use a local Qwen cell with `--local-only`. See [what survives a run](GUIDE.md#choose-what-to-keep).
 
+## Optional development paths
+
+An explicit `--fetch HTTPS_URL` asks the operator process to download a single public file before launch. URLs may be recorded in local command history. The worker receives a read-only snapshot. A `DIR:cow` input is also a snapshot and never creates a live share.
+
+With the optional [service pilot](DEVELOPMENT.md#optional-redis-and-postgresql), selected Redis and PostgreSQL containers and the worker share one loopback inside the disposable VM. They can communicate in both directions. The OpenCode controller stays in its own network namespace. The service engine runs inside the guest with private networking. Cell uses [Docker's none network](https://docs.docker.com/engine/network/drivers/none/) for the first service and the same network namespace for subsequent services. The worker has no daemon socket. The ordinary host network test does not qualify this path. Test it separately with `./scripts/check-development --services`.
+
 ## Read-only mounts
 
 By default Cell rejects all host directory shares. On macOS, each `--mount [NAME=]DIR[:ro]` explicitly authorizes one directory for the lifetime of a single disposable VM. The option works with `cell run` and [offline checks](GUIDE.md#read-a-live-library-on-macos). The idle VM has no share, so a run with mounts always starts cold. Cell rejects `--keep-warm` with this option.

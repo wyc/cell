@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Smoke test the installed worker on a new disposable pilot, without inference."""
+
+import argparse
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--services", action="store_true", help="also check both preinstalled services"
+    )
+    args = parser.parse_args()
+    name = "pilot-dev-" + secrets.token_hex(5)
+
+    def run(*argv, capture=False):
+        return subprocess.run(
+            ["cell", *argv],
+            check=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture else None,
+            timeout=300,
+        ).stdout
+
+    if b"DIR:cow" not in run("run", "--help", capture=True):
+        raise SystemExit("Install this checkout first.")
+    result = run("new", name, "--days", "1", "--print-generation", capture=True)
+    generation = result.splitlines()[-1].decode("ascii")
+    if not re.fullmatch("[a-f0-9]{32}", generation):
+        raise SystemExit("Unconfirmed pilot generation. Inspect " + name)
+    try:
+        with tempfile.TemporaryDirectory(dir=Path.home(), prefix="cell-dev-") as tmp:
+            source = Path(tmp) / "source"
+            source.mkdir()
+            original = source / "file.txt"
+            original.write_text("original\n")
+            command = ("run", name, "-m", str(source) + ":cow", "--exec", "bash", "-ec")
+            run(
+                *command,
+                'test "$PWD" = /project && test -w /scratch && printf "edited\\n" > file.txt && touch /scratch/temporary',
+            )
+            run(
+                *command,
+                'test "$(cat file.txt)" = edited && test ! -e /scratch/temporary',
+            )
+            patch = Path(tmp) / "changes.patch"
+            run("export", name, "--patch", str(patch), "--yes")
+            if (
+                original.read_text() != "original\n"
+                or b"+edited\n" not in patch.read_bytes()
+            ):
+                raise SystemExit("Project isolation or patch mismatch")
+            subprocess.run(
+                ["git", "apply", "--check", str(patch)], cwd=source, check=True
+            )
+            print(
+                "PASS editable snapshot, encrypted resume, discarded scratch and patch",
+                flush=True,
+            )
+            if args.services:
+                check = """
+import os,socket
+if socket.if_nameindex() != [(1,'lo')] or any(os.path.exists(p) for p in ('/var/run/docker.sock','/run/cell-engine','/run/containerd')):
+    raise SystemExit('Unexpected service boundary')
+with socket.create_connection(('127.0.0.1',6379),timeout=4) as redis:
+    redis.sendall(b'PING\\r\\n')
+    if redis.recv(7, socket.MSG_WAITALL) != b'+PONG\\r\\n':
+        raise SystemExit('Redis unavailable')
+with socket.create_connection(('127.0.0.1',5432),timeout=4) as db:
+    db.sendall(bytes.fromhex('0000000804d2162f'))
+    if db.recv(1) not in (b'S',b'N'):
+        raise SystemExit('Postgres unavailable')
+"""
+                run(
+                    "run",
+                    name,
+                    "--incognito",
+                    "--service",
+                    "redis",
+                    "--service",
+                    "postgres",
+                    "--exec",
+                    "python3",
+                    "-IB",
+                    "-c",
+                    check,
+                )
+                run(
+                    "run",
+                    name,
+                    "--incognito",
+                    "--exec",
+                    "python3",
+                    "-IB",
+                    "-c",
+                    "import socket,errno;raise SystemExit(any(socket.socket().connect_ex(('127.0.0.1',p))!=errno.ECONNREFUSED for p in (5432,6379)))",
+                )
+                print("PASS Redis, PostgreSQL and next-session separation", flush=True)
+    finally:
+        run("delete", name, "--confirm", generation)
+
+
+if __name__ == "__main__":
+    main()

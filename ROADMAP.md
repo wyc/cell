@@ -47,7 +47,7 @@ Preserve the [existing network boundary](docs/NETWORK.md). The worker can use it
 
 - In 4.33, make `cell inspect` distinguish configured policy from observed enforcement. Report the inference route and the scope of the last network check without recording payloads. Repeat enforcement tests for cold starts, standby handoffs and worker upgrades.
 - Keep image pulls on the operator side. An image, repository or agent cannot request wider access. A failed inference check must never enable a different provider or relax isolation.
-- Defer private multi-service networking and operator-approved external access. Evaluate them separately, with visible permissions, expiry and cleanup tests. Keep general Internet access, host port publishing, deep packet inspection and package proxies out of 4.33.
+- The [development pilot](docs/DEVELOPMENT.md) adds optional private Redis and PostgreSQL, one operator-specified HTTPS download, editable snapshots, background jobs and additive OCI layers. Qualify these on macOS and Linux, including forced cleanup, before enabling services in a base. General Internet access, host port publishing, deep packet inspection and package proxies remain out of scope.
 
 ## Independent validation tracks
 

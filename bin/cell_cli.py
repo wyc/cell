@@ -11,6 +11,7 @@ NEAR_DEFAULT = "_near"
 DAILY = {
     "run NAME [PROMPT]": "Resume a project or run one task",
     "new NAME": "Create with custom settings or a recipe",
+    "diff NAME": "Review editable project changes",
     "export NAME [SOURCE] DEST": "Copy outbox files to a new path",
     "ls": "List cells and expiry dates",
     "inspect NAME": "Show VM, isolation and inference status",

@@ -68,7 +68,16 @@ def parse(argv, once):
         action="store_true",
         help="Accept untrusted plaintext without prompting",
     )
+    p.add_argument(
+        "--patch",
+        action="store_true",
+        help="Write a unified diff of the saved editable project",
+    )
     a = p.parse_intermixed_args(argv)
+    if a.patch and (a.session or a.private or len(a.paths) > 1):
+        raise ValueError(
+            "Use cell export NAME --patch DEST for a saved editable project"
+        )
     validate_label(a.name)
     if a.private is not None and a.workspace is not None:
         raise ValueError("A private package has no workspace")
@@ -86,6 +95,50 @@ def parse(argv, once):
         )
     a.cmd, a.action = "deliveries", "export"
     return a
+
+
+def patch_packet(data):
+    """Never invoke repository code or Git. Emit bounded, reviewable text."""
+    import difflib
+    from cell_modes import PATHS
+
+    out = io.BytesIO()
+    for name, old, new in PATHS["project_records"](data):
+        # Ambiguous patch paths, binary files and huge diffs fail as a unit.
+        if any(
+            part.casefold() == ".git" for part in name.split("/")
+        ) or not re.fullmatch(r"[\w./+@ -]+", name):
+            raise ValueError("Unsupported patch path. No patch exported")
+        a, b = old or b"", new or b""
+        if b"\0" in a or b"\0" in b or len(a) + len(b) > 8 * 1024**2:
+            raise ValueError("Binary or oversized change. No patch exported")
+        left, right = b"a/" + name.encode(), b"b/" + name.encode()
+        out.write(b"diff --git " + left + b" " + right + b"\n")
+        if old is None:
+            out.write(b"new file mode 100644\n")
+            left = b"/dev/null"
+        if new is None:
+            out.write(b"deleted file mode 100644\n")
+            right = b"/dev/null"
+        if a.count(b"\n") + b.count(b"\n") > 50000:
+            raise ValueError("Too many lines. No patch exported")
+        for line in difflib.diff_bytes(
+            difflib.unified_diff,
+            list(io.BytesIO(a)),
+            list(io.BytesIO(b)),
+            left + b"\t",
+            right + b"\t",
+        ):
+            out.write(line)
+            if not line.endswith(b"\n"):
+                out.write(b"\n\\ No newline at end of file\n")
+        if out.tell() > 32 * 1024**2:
+            raise ValueError("Patch exceeds 32 MiB")
+    patch = out.getvalue()
+    return packet(
+        SHA(data)[:32],
+        [("project.patch", "file", 0o600, len(patch), 0, 0, SHA(patch), None, patch)],
+    )
 
 
 def packet(sid, rows):
@@ -346,6 +399,9 @@ def operator(service, args, prefix):
         args.name,
         "operator",
     ]
+    patch = getattr(args, "patch", False)
+    if patch:
+        cmd.append("--patch")
     for flag, value in (
         ("-w", args.workspace),
         ("--session", args.session),
@@ -360,14 +416,23 @@ def operator(service, args, prefix):
     if args.list:
         print("\033[?1049h\033[2J\033[H", end="", flush=True)
         try:
-            print("Outbox", sid)
-            for name, data in sorted(entries.items()):
-                print("dir" if data is None else f"{len(data):,} B", ascii(name))
+            if patch:
+                body = entries["project.patch"]
+                print("Saved project changes" if body else "No project changes")
+                for line in body.splitlines():
+                    print(ascii(line.decode("utf-8", "replace"))[1:-1])
+            else:
+                print("Outbox", sid)
+                for name, data in sorted(entries.items()):
+                    print("dir" if data is None else f"{len(data):,} B", ascii(name))
             cell_prompt.ask("Return to close.", output=sys.stdout)
         finally:
             print("\033[0m\033[2J\033[H\033[?1049l", end="", flush=True)
         return
-    entries = selection(entries, args.paths[0] if len(args.paths) == 2 else ".")
+    source = (
+        "project.patch" if patch else args.paths[0] if len(args.paths) == 2 else "."
+    )
+    entries = selection(entries, source)
     files = [len(data) for data in entries.values() if data is not None]
     print(
         f"Session {sid}. Export {len(files)} files, {sum(files):,} bytes to {ascii(args.paths[-1])}.",

@@ -210,12 +210,96 @@ def walk_source(root_fd, counts, listing, filtered):
     )
 
 
+class Fetch:
+    """One operator-specified public HTTPS object. No worker-controlled requests."""
+
+    limit = 32 * 1024**2
+
+    def __init__(self, url):
+        from urllib.parse import urlsplit
+
+        if (
+            not url.isascii()
+            or len(url) > 2048
+            or any(ord(c) <= 32 or ord(c) == 127 for c in url)
+        ):
+            raise ValueError("Use an ASCII HTTPS URL without whitespace")
+        parsed = urlsplit(url)
+        self.host = parsed.hostname or ""
+        if (
+            parsed.scheme != "https"
+            or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", self.host)
+            or parsed.netloc.lower() != self.host
+            or parsed.query
+            or parsed.fragment
+            or "\\" in url
+            or self.host.endswith((".internal", ".local", ".localhost", ".home.arpa"))
+        ):
+            raise ValueError(
+                "Use a public HTTPS hostname without credentials, port, query or fragment"
+            )
+        self.path = parsed.path or "/"
+
+    def read(self):
+        import http.client
+        import ipaddress
+        import socket
+        import ssl
+        import time
+
+        # Resolve once, reject mixed answers and pin the actual connection.
+        # IPv4 only, with the original DNS name for HTTP, TLS and certificate checks.
+        records = socket.getaddrinfo(self.host, 443, socket.AF_INET, socket.SOCK_STREAM)
+        addresses = [ipaddress.IPv4Address(record[4][0]) for record in records]
+        if not addresses or any(
+            not ip.is_global or ip.is_multicast or ip.is_reserved for ip in addresses
+        ):
+            raise ValueError("Fetch requires a public IPv4 address")
+        context = ssl.create_default_context()
+        client = http.client.HTTPSConnection(self.host, timeout=10, context=context)
+        try:
+            deadline = time.monotonic() + 40
+            with socket.create_connection((str(addresses[0]), 443), timeout=10) as conn:
+                client.sock = context.wrap_socket(conn, server_hostname=self.host)
+            client.request(
+                "GET",
+                self.path,
+                headers={"Connection": "close", "Accept-Encoding": "identity"},
+            )
+            with client.getresponse() as response:
+                if (
+                    response.status != 200
+                    or response.getheader("Content-Encoding", "identity") != "identity"
+                    or (response.length is not None and response.length > self.limit)
+                ):
+                    raise ValueError(
+                        "Fetch requires a direct 200 response of at most 32 MiB"
+                    )
+                data = bytearray()
+                while part := response.read1(65536):
+                    data.extend(part)
+                    if len(data) > self.limit or time.monotonic() > deadline:
+                        raise ValueError("Fetch exceeded the size or time limit")
+                if response.length or not data:
+                    raise ValueError("Empty or incomplete download")
+                return bytes(data)
+        except (OSError, http.client.HTTPException) as exc:
+            raise ValueError("Public HTTPS download failed") from exc
+        finally:
+            client.close()
+
+
 def snapshot(root, batch):
     # Fixed-width lengths followed by UTF-8 name and contents. No link,
     # ownership, permission, timestamp or archive extraction semantics.
     tree = io.BytesIO()
     entries = {}
-    for rel, data in source_files(root, Counter()):
+    files = (
+        [("resource.bin", root.read())]
+        if isinstance(root, Fetch)
+        else source_files(root, Counter())
+    )
+    for rel, data in files:
         PATHS["snapshot_path"](rel, entries)
         name = rel.encode()
         if (
@@ -249,6 +333,8 @@ def directory_session(user, launcher, args):
         cmd.extend(["--template", args.template])
     if getattr(args, "budget", None) is not None:
         cmd.extend(["--budget", args.budget])
+    for name in getattr(args, "services", None) or ():
+        cmd.extend(["--service", name])
     for mount in mounts:
         cmd.extend(["--mount", mount.spec])
     private = args.policy.mode == "incognito"
@@ -287,9 +373,12 @@ def directory_session(user, launcher, args):
             task = DEFAULT_REVIEW + b" Write your review to /home/agent/out/report.md."
         else:
             raise ValueError("Missing batch task")
+    if getattr(args, "cow", False):
+        cmd.append("--cow")
     data = snapshot(args.input, batch)
     print(
-        "Read-only /input includes hidden, ignored and sensitive files. The model may see their contents.",
+        ("Editable /project" if getattr(args, "cow", False) else "Read-only /input")
+        + " includes hidden, ignored and sensitive files. The model may see their contents.",
         file=sys.stderr,
     )
     framed = io.BytesIO()

@@ -488,6 +488,8 @@ def worker_handoff(service, args, workspace):
         argv.append("--incognito")
     elif args.workspace:
         argv.extend(["-w", args.workspace])
+    for name in getattr(args, "services", None) or ():
+        argv.extend(["--service", name])
     for mount in args.mounts or ():
         argv.extend(["--mount", mount.spec])
     if args.cmd == "shell" and not args.input:
@@ -496,10 +498,13 @@ def worker_handoff(service, args, workspace):
     if args.cmd == "exec":
         argv.append("--worker-pipe")
     if args.input:
+        if getattr(args, "cow", False):
+            argv.append("--cow")
         argv.append("--directory-stdin")
         frames.append(snapshot(args.input, False))
         print(
-            "Read-only /input includes hidden, ignored and sensitive files.",
+            ("Editable /project" if getattr(args, "cow", False) else "Read-only /input")
+            + " includes hidden, ignored and sensitive files.",
             file=sys.stderr,
         )
     if args.cmd == "exec":

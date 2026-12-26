@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Check an independent OCI extension of a pinned worker. Registration is opt-in."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+OCI = runpy.run_path(str(ROOT / "images/base/cell_oci.py"))
+PIN = runpy.run_path(str(ROOT / "images/base/pin.py"))
+REGISTRY = ROOT / "templates/workbench-images.json"
+
+
+def check_extension(folder, layers, parent):
+    # Parent layers are already authorized by their exact hashes and sizes.
+    # No replacement, whiteout or traversal through a symlink is permitted.
+    base = parent["layers"]
+    if not len(base) < len(layers) <= len(base) + 8 or [
+        [item["digest"], item["size"]] for item in layers[: len(base)]
+    ] != [["sha256:" + digest, size] for digest, size in base]:
+        raise ValueError("Worker must extend the pinned layers in order")
+    seen = {}
+    additions = 0
+    for i, descriptor in enumerate(layers):
+        layer = OCI["checked_blob"](folder, descriptor, "layer.v1.tar")
+        with tarfile.open(layer, mode="r:") as archive:
+            for entry in archive:
+                path = entry.name
+                if i >= len(base):
+                    if (
+                        path in ("usr", "usr/bin", "usr/share")
+                        and entry.isdir()
+                        and seen.get(path)
+                        and entry.mode == 0o755
+                    ):
+                        continue
+                    if (
+                        not re.fullmatch(
+                            r"usr/(bin|share)/[a-zA-Z0-9_+.-]+(?:/[a-zA-Z0-9_+.-]+)*",
+                            path,
+                        )
+                        or path in seen
+                        or not seen.get(path.rsplit("/", 1)[0])
+                        or any(p.startswith(".") for p in path.split("/"))
+                        or not (entry.isdir() or entry.isreg())
+                        or entry.mode
+                        not in ((0o755,) if entry.isdir() else (0o644, 0o755))
+                        or entry.uid
+                        or entry.gid
+                        or entry.issparse()
+                        or set(entry.pax_headers) - {"path"}
+                    ):
+                        raise ValueError("Unsupported extension entry or replacement")
+                    additions += int(entry.isreg())
+                seen[path] = entry.isdir()
+    if not additions:
+        raise ValueError("Empty worker extension")
+    return PIN["record"](OCI, folder, layers)
+
+
+def review(folder, base, version, registry):
+    folder = folder.resolve(strict=True)
+    parent = registry[base.removeprefix("sha256:")]
+    family = parent.get("family", "purple")
+    digest = OCI["file_hash"](folder / "index.json")
+    if digest in registry:
+        raise ValueError("Worker already registered")
+    PIN["pin_version"](
+        {k: v for k, v in registry.items() if v.get("family", "purple") == family},
+        digest,
+        version,
+    )
+    index = json.loads((folder / "index.json").read_bytes())
+    if (
+        index.get("schemaVersion") != 2
+        or index.get("mediaType") != OCI["OCI"] + "index.v1+json"
+    ):
+        raise ValueError("Expected OCI image index")
+    first = OCI["checked_blob"](folder, index["manifests"][0], "manifest.v1+json")
+    count = len(json.loads(first.read_bytes())["layers"])
+    layers = OCI["verify"](folder.parent, folder.name, count)
+    image = {
+        arch: check_extension(folder, entries, parent[arch])
+        for arch, entries in layers.items()
+    }
+    if digest != OCI["file_hash"](folder / "index.json"):
+        raise ValueError("Changed OCI layout")
+    return digest, dict(image, family=family, version=version)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("layout", type=Path)
+    parser.add_argument(
+        "--base", required=True, help="Existing pinned worker index digest"
+    )
+    parser.add_argument(
+        "--version", required=True, help="New version within the same family"
+    )
+    parser.add_argument(
+        "--write",
+        metavar="SHA256",
+        help="Register this exact reviewed index in the checkout",
+    )
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        sys.exit("Run without sudo")
+    previous = REGISTRY.read_bytes()
+    pins = json.loads(previous)
+    digest, record = review(args.layout, args.base, args.version, pins)
+    print(record["family"], record["version"], "sha256:" + digest)
+    if args.write is None:
+        print(
+            "Compatibility checked. Review provenance and contents before adding --write SHA256."
+        )
+        return
+    if (
+        args.write.removeprefix("sha256:") != digest
+        or REGISTRY.read_bytes() != previous
+    ):
+        sys.exit("Review changed. No pins updated.")
+    pins[digest] = record
+    with tempfile.NamedTemporaryFile(dir=REGISTRY.parent, delete=False) as stream:
+        stream.write((json.dumps(pins, indent=2, sort_keys=True) + "\n").encode())
+        os.fsync(stream.fileno())
+    os.replace(stream.name, REGISTRY)
+    print("Added unsigned worker pin to checkout. Review before installation.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (
+        ValueError,
+        OSError,
+        KeyError,
+        IndexError,
+        TypeError,
+        tarfile.TarError,
+    ) as exc:
+        sys.exit("Cannot register worker. " + ascii(str(exc)))

@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+import threading
 
 
 def check_privileges(supervisor):
@@ -221,7 +222,8 @@ def main():
     check_privileges(sys.argv[1:2] not in (["shell"], ["exec"]))
     if (
         os.geteuid() == 0
-        or os.getcwd() != "/home/agent/work"
+        or os.getcwd()
+        != ("/project" if os.path.isdir("/project") else "/home/agent/work")
         or any(
             os.path.exists(path)
             for path in (
@@ -262,15 +264,171 @@ def main():
         serve(server, control)
 
 
+class Jobs:
+    """Session-only process groups. PID 1 alone reaps children between calls."""
+
+    limit = 8
+    capacity = 1024 * 1024
+
+    def __init__(self):
+        self.jobs = {}
+        self.sequence = 0
+        self.lock = threading.Lock()
+
+    def drain(self, job):
+        with job["proc"].stdout as stream:
+            while not job["done"].is_set():
+                if not select.select([stream], [], [], 0.1)[0]:
+                    continue
+                block = os.read(stream.fileno(), 65536)
+                if not block:
+                    break
+                with self.lock:
+                    job["total"] += len(block)
+                    job["data"].extend(block)
+                    if len(job["data"]) > self.capacity:
+                        del job["data"][: -self.capacity]
+
+    def start(self, command):
+        if not command.strip():
+            raise ValueError
+        if len(self.jobs) >= self.limit:
+            oldest = next(
+                (i for i, j in self.jobs.items() if j["proc"].returncode is not None),
+                None,
+            )
+            if oldest is None:
+                return b"\1All eight job slots are active"
+            del self.jobs[oldest]
+        proc = subprocess.Popen(
+            ["/bin/bash", "--noprofile", "--norc", "-c", command],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
+        self.sequence += 1
+        job = self.jobs[self.sequence] = dict(
+            proc=proc,
+            start=time.monotonic(),
+            total=0,
+            data=bytearray(),
+            done=threading.Event(),
+        )
+        job["reader"] = threading.Thread(target=self.drain, args=(job,), daemon=True)
+        job["reader"].start()
+        return b"\0job " + str(self.sequence).encode()
+
+    @staticmethod
+    def kill(proc):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def reaped(self, pid, status):
+        for job in self.jobs.values():
+            proc = job["proc"]
+            if proc.pid == pid and proc.returncode is None:
+                proc.returncode = os.waitstatus_to_exitcode(status)
+                job["end"] = time.monotonic()
+                self.kill(proc)
+                job["reader"].join(timeout=0.2)
+                job["done"].set()
+                break
+
+    def close(self):
+        for job in self.jobs.values():
+            proc = job["proc"]
+            if proc.returncode is None:
+                self.kill(proc)
+                proc.wait(timeout=2)
+            job["reader"].join(timeout=0.2)
+            job["done"].set()
+
+    def request(self, raw):
+        try:
+            verb, _, args = raw.strip().partition(b" ")
+            if verb == b"start":
+                return self.start(args)
+            words = args.split()
+            if verb == b"resources" and not words:
+                usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+                fs = os.statvfs(".")
+                return (
+                    b"\0"
+                    + json.dumps(
+                        dict(
+                            scratch_free_bytes=fs.f_bavail * fs.f_frsize,
+                            scratch_total_bytes=fs.f_blocks * fs.f_frsize,
+                            completed_child_cpu_seconds=round(
+                                usage.ru_utime + usage.ru_stime, 3
+                            ),
+                            completed_child_peak_rss_kib=usage.ru_maxrss,
+                        )
+                    ).encode()
+                )
+            if verb == b"status" and not words:
+                return (
+                    b"\0"
+                    + json.dumps(
+                        [
+                            dict(
+                                job=i,
+                                exit=j["proc"].returncode,
+                                bytes=j["total"],
+                                seconds=int(
+                                    j.get("end", time.monotonic()) - j["start"]
+                                ),
+                            )
+                            for i, j in self.jobs.items()
+                        ]
+                    ).encode()
+                )
+            job = self.jobs[int(words[0])]
+            if verb == b"stop" and len(words) == 1:
+                if job["proc"].returncode is not None:
+                    return b"\0Already finished"
+                self.kill(job["proc"])
+                return b"\0Stop requested"
+            if verb == b"logs" and len(words) in (1, 2):
+                offset = int(words[1]) if len(words) == 2 else 0
+                with self.lock:
+                    total = job["total"]
+                    if not 0 <= offset <= total:
+                        raise ValueError
+                    first = total - len(job["data"])
+                    start = max(first, offset)
+                    data = job["data"][start - first : start - first + 60000]
+                    header = f"offset={start} next={start + len(data)} total={total} dropped={start - offset}\n"
+                    return b"\0" + header.encode() + bytes(data)
+        except (KeyError, IndexError, ValueError):
+            pass
+        return (
+            b"\1Use cell-job start COMMAND, status, logs ID [BYTE_OFFSET], or stop ID"
+        )
+
+
 def serve(server, control):
+    jobs = Jobs()
+    try:
+        serve_commands(server, control, jobs)
+    finally:
+        jobs.close()
+
+
+def serve_commands(server, control, jobs):
     control.sendall(b"1")
     while True:
         # As PID 1 we also adopt orphaned descendants. Only reap between
         # calls, when execute() has collected its own child's exit status.
         while True:
             try:
-                if os.waitpid(-1, os.WNOHANG)[0] == 0:
+                pid, status = os.waitpid(-1, os.WNOHANG)
+                if pid == 0:
                     break
+                jobs.reaped(pid, status)
             except ChildProcessError:
                 break
         readable, _, _ = select.select([control, server], [], [], 1)
@@ -288,7 +446,10 @@ def serve(server, control):
                     command = stream.read(65537)
                 if not 0 < len(command) <= 65536 or b"\0" in command:
                     continue
-                link.sendall(execute(command, control))
+                if command.startswith(b"cell-job "):
+                    link.sendall(jobs.request(command[9:]))
+                else:
+                    link.sendall(execute(command, control))
             except (ValueError, OSError):
                 continue
 
