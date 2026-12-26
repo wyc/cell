@@ -37,7 +37,7 @@ cell run demo
 
 This opens OpenCode. The default model runs on NEAR. First use may ask you to review a deployment and configure a [provider credential](docs/GUIDE.md#shared-near-credentials). Hosted inference can incur charges. See [other providers](docs/PROVIDERS.md) and [local Qwen](docs/LOCAL.md).
 
-**The command worker has no internet route.** A separate controller can send prompts, previous turns and file contents returned by tools to the selected model. This also applies in incognito. Start with synthetic files.
+**OpenCode and the command worker run in [two separate Bubblewrap sandboxes](docs/NETWORK.md#where-opencode-runs) inside one VM.** The worker has no internet route. OpenCode can send prompts, previous turns and file contents returned by tools to the selected model, even in incognito. Start with synthetic files.
 
 | Task | Command |
 | --- | --- |

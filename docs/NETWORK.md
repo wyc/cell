@@ -2,6 +2,37 @@
 
 Open the [interactive Linux isolation diagram](isolation.html) locally in a browser to compare hosted AI, local Qwen and direct shell sessions. Switch retention modes to see what persists.
 
+## Where OpenCode runs
+
+In an AI session, **OpenCode and the command worker run inside the same disposable VM, in separate Bubblewrap sandboxes**. Each sandbox has its own network namespace. A Unix socket carries tool calls and results between them without joining their networks.
+
+```text
+Host (macOS or Linux)
+┌─ Disposable Linux VM ─────────────────────────────┐
+│                                                   │
+│  ┌─ Bubblewrap sandbox A ──────────────────────┐  │
+│  │ Command worker · Bash and project tools     │  │
+│  │ Worker localhost · no model listener        │  │
+│  └─────────────────────┬───────────────────────┘  │
+│                        │ Unix socket              │
+│                        ↕ Tool calls and results   │
+│  ┌─ Bubblewrap sandbox B ──────────────────────┐  │
+│  │ OpenCode controller · MCP adapter           │  │
+│  │ Controller localhost · 127.0.0.1:8080       │  │
+│  └─────────────────────┬───────────────────────┘  │
+│                        ↕ Model traffic            │
+│                  Guest relay                      │
+└────────────────────────┬──────────────────────────┘
+                         ↕ Pinned TLS
+                  Host model gateway
+```
+
+For example, the worker can bind its own `127.0.0.1:8080` while the relay listens on the same address in the controller's namespace. Connecting to that address from Bash reaches only a worker-local service. The relay is a separate guest process with a connection to the host gateway.
+
+With `--shell` or `--exec`, only the worker sandbox runs. The guest runner connects its standard streams to the operator. Cell starts no OpenCode controller, relay or model gateway.
+
+## Network enforcement
+
 The command worker has its own loopback network. It can run a local server and client together in a single tool call. It has no direct route to external DNS, the LAN, the host, another cell or the model controller. Cell does not publish the worker's application ports. Supply offline dependencies as inputs or through the worker image.
 
 OpenCode runs on a separate loopback network. Tool output can flow back through OpenCode to the selected model. A guest relay uses a session-specific TLS identity and token to reach the host gateway. At startup Cell replaces the guest output rules with a default drop policy, allowing loopback, replies to established or related connections and the relay account's assigned TCP destination.

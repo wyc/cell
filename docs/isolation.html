@@ -25,6 +25,12 @@ input{position:absolute;opacity:0}input:checked+span{background:var(--ink);color
 .arrow{align-self:center;flex:0 0 85px;color:var(--teal);text-align:center}
 .arrow:after{content:"↔";display:block;font:24px/1 system-ui}
 .guest .arrow{color:var(--blue)}.bridge{color:var(--teal);display:flex;align-items:center;gap:10px;margin:8px 0;font-size:13px;justify-content:flex-end}
+.guest .sandbox{border:2px solid var(--blue)}
+.sandbox .tag{letter-spacing:.02em}
+.loopback{border-top:1px solid var(--line);padding-top:7px}
+.loopback strong{display:block;color:var(--blue)}
+.guest .relay{border-style:dashed;background:#f7faff}
+.guest .scope{color:var(--blue);font-weight:600;margin:0 0 12px}
 .bridge b{font-size:22px;margin-right:10%;line-height:1.2}
 .route{flex-direction:row-reverse}
 .route .node{background:#eaf7f1;border-color:#99c7b8}
@@ -45,7 +51,7 @@ a{color:var(--blue)}[hidden]{display:none!important}
 <main>
 <small>Cell / Linux · 4.32.0-rc.2</small>
 <h1>What can leave a workspace?</h1>
-<p id="summary" aria-live="polite">The worker has no Internet route. A model can still receive file contents when OpenCode includes command output in a request.</p>
+<p id="summary" aria-live="polite">The worker has no Internet route. OpenCode can send file contents from tool results to the hosted model.</p>
 <noscript><p>This static view shows hosted AI with normal retention. Enable JavaScript for the other modes.</p></noscript>
 <div class="controls" hidden>
 <fieldset><legend>Execution</legend>
@@ -67,14 +73,20 @@ a{color:var(--blue)}[hidden]{display:none!important}
 </div>
 <section class="box guest">
 <div class="label"><h2>Disposable Ubuntu VM</h2><p>Guest kernel · nftables · workspace in tmpfs</p></div>
+<p class="scope" data-for="hosted local">Two Bubblewrap sandboxes inside one VM. Each has its own localhost.</p>
+<p class="scope" data-for="shell" hidden>One Bubblewrap sandbox. Shell and exec sessions skip OpenCode and inference.</p>
 <div class="row">
-<div class="node"><div class="tag">Command worker</div><h3>Unprivileged Bash</h3>
-<p>Private loopback, separate processes and mounts, seccomp and no capabilities. No direct model socket.</p>
-<p><code>/input</code> read-only snapshot<br><code>~/work</code> and <code>~/out</code> writable</p></div>
-<div class="arrow" data-for="hosted local">Tool calls<br>and results</div>
-<div class="node" data-for="hosted local"><div class="tag">Controller</div><h3>OpenCode</h3><p>Separate guest identity and loopback. Calls <code>workspace_shell</code> through a local MCP adapter and Unix socket.</p><p>Sees tool results. No direct task directory mounts.</p></div>
-<div class="arrow" data-for="hosted local">Loopback<br>port 8080</div>
-<div class="node" data-for="hosted local"><div class="tag">Guest relay</div><h3>Model requests</h3><p>Strips client headers. Only the relay account can open a new outbound TCP connection to the assigned gateway address and port.</p><p>No provider API key in the guest.</p></div>
+<div class="node sandbox"><div class="tag">Bubblewrap sandbox A</div><h3>Command worker</h3>
+<p>Runs Bash and project tools without privileges. Reads <code>/input</code> and writes to <code>~/work</code> and <code>~/out</code>.</p>
+<p class="loopback"><strong>Worker localhost</strong>Only worker processes can reach a server started here. No model listener.</p></div>
+<div class="arrow" data-for="hosted local">Unix socket<br>Tool calls<br>and results</div>
+<div class="node sandbox" data-for="hosted local"><div class="tag">Bubblewrap sandbox B</div><h3>OpenCode controller</h3>
+<p>Calls <code>workspace_shell</code> through an MCP adapter. Receives tool results without mounting the worker’s task directories.</p>
+<p class="loopback"><strong>Controller localhost</strong>OpenCode reaches the model relay at <code>127.0.0.1:8080</code>.</p></div>
+<div class="arrow" data-for="hosted local">Model<br>traffic</div>
+<div class="node relay" data-for="hosted local"><div class="tag">Separate guest process</div><h3>Model relay</h3>
+<p>Listens on the controller’s loopback. Only the relay account can initiate a connection to the assigned host gateway.</p>
+<p>The provider API key stays outside the VM.</p></div>
 <div class="arrow" data-for="shell" hidden>Standard<br>streams</div>
 <div class="node" data-for="shell" hidden><div class="tag">Direct session</div><h3>Guest runner</h3><p>Connects the worker to the operator through the management channel. OpenCode, the model relay and inference gateway are absent.</p></div>
 </div>

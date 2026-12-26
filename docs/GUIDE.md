@@ -118,7 +118,7 @@ The Mac lab script prints its owner-only log path at startup. You can follow it 
 
 ## How Cell isolates commands
 
-The guest separates the OpenCode controller from commands. The two processes have different Unix identities, PID and network namespaces, home directories and scratch space.
+The OpenCode controller and command worker run in [separate Bubblewrap sandboxes](NETWORK.md#where-opencode-runs) inside one VM. They have different Unix identities, PID and network namespaces, home directories and scratch space. A Unix socket carries tool calls and results between them.
 
 | Surface | Command environment |
 | --- | --- |
