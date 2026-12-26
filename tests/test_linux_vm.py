@@ -84,6 +84,22 @@ class LinuxVM(unittest.TestCase):
         )
         self.assertNotIn("--dev-bind", flags)
 
+    def test_lab_passes_private_resolver_to_device_probe(self):
+        lab = (ROOT / "scripts/linux-lab").read_text()
+        code = lab.split("<<'PY'\n", 1)[1].split("\nPY", 1)[0]
+
+        def probe(argv, *, pass_fds, **kwargs):
+            (fd,) = pass_fds
+            self.assertEqual(argv[argv.index("--ro-bind-data") + 1], str(fd))
+            self.assertEqual(os.read(fd, 128), linux.VM_RESOLVER)
+
+        with (
+            patch("subprocess.run", side_effect=probe) as run,
+            patch.object(sys, "path", sys.path.copy()),
+        ):
+            exec(code, {})
+        run.assert_called_once()
+
     def test_lima_gets_an_isolated_resolver_after_masking_run(self):
         for target in ("/etc/resolv.conf", "/run/systemd/resolve/stub-resolv.conf",
                        "/run/systemd/resolve/resolv.conf"):
@@ -331,6 +347,9 @@ class LinuxVM(unittest.TestCase):
                 "tests/test_watchdog.py",
                 "tests/lifecycle_smoke.py",
                 "scripts/linux-lab",
+                "scripts/check-development",
+                "templates/services.py",
+                "templates/services.json",
                 "scripts/linux-deps.sh",
                 "scripts/install-linux",
                 "scripts/install-linux-node",

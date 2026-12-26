@@ -40,4 +40,8 @@ test -x /opt/runtime/bin/opencode
 python3 -I -c 'from os import setns, unshare, CLONE_NEWNET'
 echo 'Checking the isolated workspace and offline OpenCode response'
 timeout -k 5 135 /usr/local/sbin/workspace verify
+if test -f /etc/cell-services.json; then
+  echo 'Checking optional database services after the kernel module lock'
+  timeout -k 5 210 python3 -IB /usr/local/sbin/services.py --verify-build
+fi
 touch /etc/cell-isolated /etc/cell-workspace-v3

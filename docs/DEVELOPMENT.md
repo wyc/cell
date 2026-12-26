@@ -6,6 +6,8 @@ These features are under test in the checkout. Install between sessions and chec
 sudo ./setup-host.sh && ./scripts/check-development
 ```
 
+To keep a local verdict, append `--report PATH` to `./scripts/check-development`. Choose a new file in an existing directory. The JSON includes the service option, completed checks, elapsed time and final status. It omits command output, file paths and cell identifiers.
+
 ## Edit a project
 
 ```sh
@@ -48,23 +50,16 @@ The operator downloads one public HTTPS response before launch. The worker recei
 
 ## Optional Redis and PostgreSQL
 
-The default service catalog is empty. An ordinary installation does not install Docker. To opt in, an administrator can edit [templates/services.json](../templates/services.json) before installation. The only accepted Compose fields are the service names and their image references. Replace the placeholders with reviewed multi-platform index digests for the exact official tags. Omit any unwanted service. The input is JSON and duplicate keys are rejected.
+Ordinary builds omit Docker. To try the full service pilot on an Apple Silicon Mac with nested virtualization, run `./scripts/test-linux-vm --development`. This builds a new base inside a temporary Ubuntu lab, runs the development pilot and VM checks, then deletes the lab. The script prints the location of its local log.
 
-```json
-{
-  "services": {
-    "redis": {"image": "redis:7-bookworm@sha256:<64 lowercase hex digits>"},
-    "postgres": {"image": "postgres:16-bookworm@sha256:<64 lowercase hex digits>"}
-  }
-}
-```
+To enable services on your own host, review [the service pins](../templates/services.json). They use the multi-platform image indexes for [Redis 7.4](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/redis/remote/7.4.md) and [PostgreSQL 16 Bookworm](https://raw.githubusercontent.com/docker-library/repo-info/master/repos/postgres/remote/16-bookworm.md). Tags move. Review the index digest and Linux arm64 and amd64 manifests before updating a pin. The catalog accepts only a service name and its pinned image. Duplicate keys are rejected.
 
-Check pins locally, then build a clean base while online. This is an explicit base replacement. Leave signed installations on the signed release procedure. Rebuild any prior prepared templates before using them with services.
+Build while online. The following command replaces the local base. Omit `--refresh` for a first build. Use the signed release procedure on signed installations. Clear and rebuild any older prepared worker templates before using them with services. Include `--services` again on future refreshes to retain support.
 
 ```sh
 python3 -IB templates/services.py templates/services.json
 sudo ./setup-host.sh
-cell image build --refresh
+cell image build --refresh --services
 ./scripts/check-development --services
 cell run app --service postgres --service redis --shell
 ```

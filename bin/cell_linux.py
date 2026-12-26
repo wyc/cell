@@ -269,19 +269,26 @@ def vm_sandbox(resolver_fd):
     ]
 
 
+@contextlib.contextmanager
+def vm_resolver():
+    """Keep the isolated resolver alive until Bubblewrap inherits its descriptor."""
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as resolver:
+        with os.fdopen(writer, "wb") as stream:
+            stream.write(VM_RESOLVER)
+        yield resolver.fileno()
+
+
 def isolate(policy=None, worker=None):
     global _control, _namespace, _session_route
     if _control is not None:
         raise ValueError("Already running a VM helper")
     parent = os.readlink("/proc/self/ns/net")
     channel, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    reader, writer = os.pipe()
-    with child, os.fdopen(reader, "rb") as resolver:
-        with os.fdopen(writer, "wb") as stream:
-            stream.write(VM_RESOLVER)
+    with child, vm_resolver() as resolver_fd:
         proc = subprocess.Popen(
             [
-                *vm_sandbox(resolver.fileno()),
+                *vm_sandbox(resolver_fd),
                 sys.executable,
                 "-IB",
                 __file__,
@@ -289,7 +296,7 @@ def isolate(policy=None, worker=None):
                 str(child.fileno()),
                 parent,
             ],
-            pass_fds=(child.fileno(), resolver.fileno()),
+            pass_fds=(child.fileno(), resolver_fd),
             stdin=subprocess.DEVNULL,
         )
     atexit.register(close_helper, channel, proc)

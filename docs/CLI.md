@@ -321,7 +321,7 @@ cell workspace traces [-h] [--keep N] [--apply] name [workspace]
 
 ```text
 cell image ls [-h] [--json]
-cell image build [-h] [--refresh | --manifest | --verify]
+cell image build [-h] [--services] [--refresh | --manifest | --verify]
 cell image prepare [-h] [--clear] name
 cell image pull [-h] --from REGISTRY/REPO image
 cell image load [-h] directory

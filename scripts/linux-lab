@@ -43,14 +43,15 @@ sudo -u cell /opt/cell/venv/bin/python -IB - <<'PY'
 import subprocess, sys
 sys.path.insert(0, "/opt/cell/bin")
 import cell_linux
-subprocess.run([*cell_linux.vm_sandbox(), sys.executable, "-IB", "-c", """
+with cell_linux.vm_resolver() as fd:
+    subprocess.run([*cell_linux.vm_sandbox(fd), sys.executable, "-IB", "-c", """
 import sys
 sys.path.insert(0, "/opt/cell/bin")
 import cell_linux
 with open("/dev/null", "r+b", buffering=0):
     cell_linux.require_network()
     cell_linux.preflight()
-"""], check=True, timeout=40)
+"""], pass_fds=(fd,), check=True, timeout=40)
 PY
 cd - >/dev/null
 ./scripts/check-linux
@@ -70,5 +71,12 @@ boot_report() {
 }
 trap boot_report EXIT
 echo 'Preparing the nested Ubuntu guest…'
-cell image build
+if [[ ${1:-standard} == development ]]; then
+  sudo apt-get install -y -qq --no-install-recommends git
+  /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_development.py
+  cell image build --services
+  ./scripts/check-development --services
+else
+  cell image build
+fi
 cell test vm

@@ -53,6 +53,8 @@ Run this from the repository as your regular user. It requires Lima, Python 3, A
 ./scripts/test-linux-vm
 ```
 
+For the [development pilot](DEVELOPMENT.md#optional-redis-and-postgresql), run `./scripts/test-linux-vm --development` instead. It also downloads the pinned Redis and PostgreSQL images in the nested guest and tests the editable project, patch, service connections and session cleanup. Ordinary labs skip Docker.
+
 The script creates a new Lima home under `/private/tmp` with a 6 CPU, 14 GiB Ubuntu lab and a 96 GiB sparse disk. It disables host directory mounts and SSH agent forwarding. It streams an explicit list of source files and bundled verifiers. Inspect that list with `./scripts/test-linux-vm --pack | tar -tf -`. It installs packages in the lab, checks the [Lima 2.2.1 release manifest](https://github.com/lima-vm/lima/releases/tag/v2.2.1) and archive, then installs Cell and runs the Linux checks below. No Mac Cell installation, model, policy or credential is needed.
 
 The Mac wrapper displays and saves both output streams in a new owner-only file named `/private/tmp/cell-linux-lab-UID.XXXXXXXX` with a random suffix. It prints the path on startup. The log survives VM teardown for troubleshooting and may contain local paths, hostnames, package versions and test failures. Delete it when finished. This applies only to the synthetic lab. The source archive and normal Cell sessions do not go through the logger.
@@ -138,7 +140,7 @@ For local inference, stage Qwen with `sudo ./setup-host.sh --qwen /models/Qwen.g
 
 #### NEAR on a Linux host
 
-For DeepSeek 1214, the host service needs Node.js 24.22.1 or newer for dstack verification. The Node installation inside the guest cannot provide it. Check the service path on the default installation with `sudo -u cell env PATH=/opt/cell/bin:/usr/local/bin:/usr/bin:/bin node --version`.
+Creating a base cell and using `--shell` or `--exec` do not require Node on the host. For live DeepSeek 1214 verification and inference, the host service needs Node.js 24.22.1 or newer for dstack verification. The Node installation inside the guest cannot provide it. Check the service path on the default installation with `sudo -u cell env PATH=/opt/cell/bin:/usr/local/bin:/usr/bin:/bin node --version`.
 
 If the service's Node is missing or too old, run `./scripts/install-linux-node` from the Linux checkout as the operator. It verifies the [Node 24.24.0 archive](https://nodejs.org/en/blog/release/v24.24.0), installs only Node under `/opt/cell/bin` and leaves system Node unchanged. It skips an existing Cell-specific Node. For a fresh host, `cell model trust --model 1214 --live` can check the verifier before entering a key. A verified but unapproved deployment exits with status 1 until you approve it during interactive launch.
 

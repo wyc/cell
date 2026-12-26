@@ -32,17 +32,22 @@ python3 -IB "$STAGE/services.py" "$STAGE/services.json" > "$STAGE/service-images
 if test -s "$STAGE/service-images"; then
   systemctl mask docker.service docker.socket containerd.service
   apt-get install -y --no-install-recommends docker.io
+  if ! command -v docker >/dev/null; then apt-get install -y --no-install-recommends docker-cli; fi
   install -m 600 "$STAGE/services.json" /etc/cell-services.json
   install -d -m 700 /run/cell-engine
   systemd-run --quiet --unit=cell-build-engine --collect -p Delegate=yes \
-    /usr/bin/dockerd --host=unix:///run/cell-engine/engine.sock \
+    "$(command -v dockerd)" --host=unix:///run/cell-engine/engine.sock \
     --exec-root=/run/cell-engine/exec --data-root=/var/lib/cell-engine \
     --storage-driver=vfs --bridge=none --iptables=false --ip-forward=false \
     --ip-masq=false --group=root --pidfile=/run/cell-engine/daemon.pid
   export DOCKER_HOST=unix:///run/cell-engine/engine.sock
   deadline=$((SECONDS + 60))
   until docker info >/dev/null 2>&1; do
-    if (( SECONDS >= deadline )); then exit 1; fi
+    if (( SECONDS >= deadline )); then
+      echo "The clean builder's Docker Engine did not start" >&2
+      journalctl -u cell-build-engine --no-pager -n 15 >&2
+      exit 1
+    fi
     sleep 1
   done
   while read -r image; do docker pull "$image"; done < "$STAGE/service-images"

@@ -629,12 +629,16 @@ def interactive_setup():
     return sys.stdin.isatty() and sys.stderr.isatty()
 
 
-def require_backend(model):
+def require_supported_backend(model):
     if model.startswith("tinfoil/"):
         raise ModelSetupError(
             "Tinfoil is unavailable under the strict network policy, including installs with --tinfoil."
         )
-    elif (
+
+
+def require_backend(model):
+    require_supported_backend(model)
+    if (
         sys.platform == "linux"
         and model != cell_local.MODEL
         and not cell_providers.remote(model)
@@ -1846,7 +1850,9 @@ def create(root, a):
     )
     require(1 <= a.days <= 365, "choose 1 to 365 days")
     approved = model_policy_configured(a.model)
-    require_backend(a.model)
+    # Creation and offline commands never start the hosted verifier. Keep its
+    # runtime dependency on the live attestation and inference paths.
+    require_supported_backend(a.model)
     local = a.model == cell_local.MODEL
     require(
         not getattr(a, "config", None), "Read recipes through the operator launcher"
@@ -3382,25 +3388,34 @@ def stage_services(target, a):
         return
     raw = read(TEMPLATES / "services.json", 4096)
     approved = runpy.run_path(str(TEMPLATES / "services.py"))["pins"](raw)
-    require(
-        set(names) <= approved.keys(),
-        "Services unavailable. Configure service image pins and refresh the base first.",
-    )
+    if not set(names) <= approved.keys():
+        raise StartupError(
+            "The installed service catalog does not include this selection."
+        )
+    cell_inspect.phase("Starting services")
     print(
         "Starting temporary services on worker loopback. Data will be discarded.",
         file=sys.stderr,
     )
-    guest(
-        target.name,
-        "sudo",
-        RUNNER,
-        "services",
-        *names,
-        input=raw,
-        timeout=190,
-        stdout=subprocess.DEVNULL,
-        no_start=True,
-    )
+    try:
+        guest(
+            target.name,
+            "sudo",
+            RUNNER,
+            "services",
+            *names,
+            input=raw,
+            timeout=190,
+            stdout=subprocess.DEVNULL,
+            no_start=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode == 78:
+            raise StartupError(
+                "The guest lacks the selected service images. Run cell image build --refresh --services and rebuild any prepared worker template."
+            ) from exc
+        raise
+    cell_inspect.phase("Staging files")
 
 
 def stage_project(target, checkpoint, markers):
@@ -3475,7 +3490,7 @@ def staged(a):
     )
 
 
-def finish_guest(target, prepared):
+def finish_guest(target, prepared, *, services=False):
     life.begin()
     cell_inspect.phase("Cleanup")
     if prepared:
@@ -3488,7 +3503,9 @@ def finish_guest(target, prepared):
                 RUNNER,
                 "cleanup",
                 no_start=True,
-                timeout=life.remaining(10),
+                # Service teardown also removes the two containers and engine.
+                # Reserve part of the 30-second cleanup budget for VM removal.
+                timeout=life.remaining(20 if services else 10),
             )
 
 
@@ -3646,7 +3663,7 @@ def launch_worker(root, c, a):
                 collect_outbox(target, limits, markers, w, run_id)
             return int(code)
         finally:
-            finish_guest(target, True)
+            finish_guest(target, True, services=bool(getattr(a, "services", None)))
 
 
 def launch(root, a):
@@ -4108,7 +4125,7 @@ def launch(root, a):
                     rows = ingest(target, limits, markers, live="out")
                     package = private_package(root, c, rows, run_id)
         finally:
-            finish_guest(target, prepared)
+            finish_guest(target, prepared, services=bool(getattr(a, "services", None)))
             if prepared:
                 if test and sys.exc_info()[0] is None:
                     print("PASS workspace unmounted", file=sys.stderr)
@@ -5142,12 +5159,16 @@ def base_ready(status, stamp):
 
 
 @contextlib.contextmanager
-def ready_base(refresh=False, *, offline=False):
+def ready_base(refresh=False, *, offline=False, services=False):
     # Serialize first use and refresh through the clone, without holding
     # the registry lock during image downloads or guest provisioning.
     with lock("_base"):
         stamp = HOME / "logs" / "workspace-v3.ready"
         previous = state(BASE)
+        require(
+            not services or refresh or previous == "missing",
+            "Use cell image build --refresh --services to replace the existing base.",
+        )
         if cell_release.pinned(HOME):
             require(
                 not refresh and base_ready(previous, stamp),
@@ -5172,12 +5193,12 @@ def ready_base(refresh=False, *, offline=False):
                 previous in ("missing", "Stopped"),
                 "stop the private base before refresh",
             )
-            build_base(previous, stamp, refresh)
+            build_base(previous, stamp, refresh, services=services)
             require(base_ready(state(BASE), stamp), "base unavailable after setup")
         yield
 
 
-def bootstrap_archive():
+def bootstrap_archive(*, services=False):
     # Package only the provisioning files. Exclude macOS extended attributes
     # and timestamps so an unchanged reinstall has the same digest.
     data = io.BytesIO()
@@ -5198,6 +5219,14 @@ def bootstrap_archive():
             "cell-test",
         ):
             body = read(TEMPLATES / name, 1024**2)
+            if name == "services.json":
+                if services:
+                    catalog = runpy.run_path(str(TEMPLATES / "services.py"))["pins"](
+                        body
+                    )
+                    require(catalog, "No service images configured")
+                else:
+                    body = b'{"services": {}}\n'
             info = tarfile.TarInfo(name)
             info.size = len(body)
             archive.addfile(info, io.BytesIO(body))
@@ -5296,8 +5325,8 @@ source "$1"
 """
 
 
-def build_base(previous, stamp, refresh):
-    contents = bootstrap_archive()
+def build_base(previous, stamp, refresh, *, services=False):
+    contents = bootstrap_archive(services=True) if services else bootstrap_archive()
     digest = SHA(contents)
     pending = stamp.with_suffix(".pending")
     candidate = None
@@ -5339,7 +5368,7 @@ def build_base(previous, stamp, refresh):
                 "cell-verify",
                 "/usr/local/sbin/cell-verify",
                 *verifier_args,
-                timeout=165,
+                timeout=390 if services else 165,
                 input=update,
                 stdin=subprocess.DEVNULL if update is None else None,
             )
@@ -6630,9 +6659,15 @@ def parse(argv):
     )
     doctor.add_argument("--privacy", action="store_true")
     doctor.add_argument("--json", action="store_true")
-    base_args = sub.add_parser(
+    base_parser = sub.add_parser(
         "base", help="prepare or check the private base", allow_abbrev=False
-    ).add_mutually_exclusive_group()
+    )
+    base_parser.add_argument(
+        "--services",
+        action="store_true",
+        help="install the pinned guest database services during a new build",
+    )
+    base_args = base_parser.add_mutually_exclusive_group()
     base_args.add_argument(
         "--refresh", action="store_true", help="rebuild the private base"
     )
@@ -7860,6 +7895,10 @@ def dispatch(a):
             print("Cell will ask for NEAR approval on the first interactive launch.")
         return
     if a.cmd == "base":
+        require(
+            not (a.services and (a.manifest or a.verify)),
+            "Use --services only for a new build",
+        )
         if a.manifest or a.verify:
             with lock("_base"):
                 require(
@@ -7875,7 +7914,7 @@ def dispatch(a):
                 return
         if sys.platform == "linux":
             cell_linux.preflight()
-        with ready_base(a.refresh):
+        with ready_base(a.refresh, services=a.services):
             print("private base ready")
         return
     if a.cmd == "gc":

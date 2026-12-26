@@ -829,6 +829,7 @@ _PHASES = (
     "Saving workspace",
     "Checking outbox",
     "Waiting for repair",
+    "Starting services",
 )
 # Separate range so an autosave update cannot clear the launcher phase.
 _SAVE_OFFSET = 32

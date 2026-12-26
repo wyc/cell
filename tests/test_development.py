@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -195,8 +196,102 @@ class Development(unittest.TestCase):
                 cell_directory.snapshot(item, False)[6:], b"resource.binxyz"
             )
 
+    def test_build_services_opt_in(self):
+        archive = cli["bootstrap_archive"]
+        with patch.dict(archive.__globals__, TEMPLATES=ROOT / "templates"):
+            for enabled in (False, True):
+                with tarfile.open(
+                    fileobj=io.BytesIO(archive(services=enabled))
+                ) as files:
+                    pins = services["pins"](files.extractfile("services.json").read())
+                self.assertEqual(set(pins), {"redis", "postgres"} if enabled else set())
+        ready = cli["ready_base"]
+        with patch.dict(
+            ready.__wrapped__.__globals__,
+            lock=lambda _: contextlib.nullcontext(),
+            state=lambda _: "Stopped",
+        ):
+            with self.assertRaisesRegex(ValueError, "--refresh --services"):
+                with ready(services=True):
+                    self.fail()
+
+    def test_missing_service_base(self):
+        stage = cli["stage_services"]
+        for status in (78, 255):
+            with (
+                patch.dict(stage.__globals__, TEMPLATES=ROOT / "templates"),
+                patch.dict(
+                    stage.__globals__,
+                    guest=unittest.mock.Mock(
+                        side_effect=subprocess.CalledProcessError(status, "limactl")
+                    ),
+                ),
+            ):
+                error = (
+                    self.assertRaisesRegex(cli["StartupError"], "--refresh --services")
+                    if status == 78
+                    else self.assertRaises(subprocess.CalledProcessError)
+                )
+                with error:
+                    stage(self.work, SimpleNamespace(services=["redis"]))
+
+    def test_worker_network_join_is_required(self):
+        (self.work / "service-net").write_text(json.dumps([22, 12, ["redis"]]))
+        spawn = guest["spawn"]
+        runtime = unittest.mock.Mock(
+            side_effect=RuntimeError("Invalid service namespace")
+        )
+        with (
+            patch.dict(
+                spawn.__globals__,
+                service_runtime=lambda: {
+                    "network": runtime,
+                    "selected": lambda work: ["redis"],
+                },
+                fresh_keyring=lambda: None,
+                restrictions=lambda mode: os.open(os.devnull, os.O_RDONLY),
+            ),
+            patch("subprocess.Popen") as child,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "namespace"):
+                spawn(self.agent, "exec", [], self.work / "out")
+            child.assert_not_called()
+            runtime.assert_called_once_with(self.work)
+            spawn(self.agent, "work", [], self.work / "out")
+            # The controller inherits the relay namespace created by launch().
+            runtime.assert_called_once()
+            (self.work / "service-net").unlink()
+            spawn(self.agent, "exec", [], self.work / "out")
+            self.assertIn("--unshare-net", child.call_args.args[0])
+            (self.work / "service-net").write_text(json.dumps([22, 12, ["redis"]]))
+            runtime.side_effect = lambda work: contextlib.nullcontext()
+            spawn(self.agent, "exec", [], self.work / "out")
+            self.assertNotIn("--unshare-net", child.call_args.args[0])
+            self.assertEqual(len(child.call_args.kwargs["pass_fds"]), 1)
+
+    def test_service_stop_order_and_engine_cleanup(self):
+        (self.work / "engine").touch()
+        (self.work / "service-net").write_text(
+            json.dumps([22, 12, ["postgres", "redis"]])
+        )
+        stop = services["stop"]
+        remove = unittest.mock.Mock(
+            side_effect=[None, subprocess.TimeoutExpired("docker", 5)]
+        )
+        with (
+            patch.dict(stop.__globals__, docker=remove),
+            patch("subprocess.run") as run,
+        ):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                stop(self.work)
+            self.assertEqual(
+                [c.args[-1] for c in remove.call_args_list],
+                ["cell-redis", "cell-postgres"],
+            )
+            self.assertEqual(run.call_args.args[0][-2:], ["stop", services["UNIT"]])
+
     def test_service_policy(self):
-        raw = {"services": {"redis": {"image": "redis:7-bookworm@sha256:" + "a" * 64}}}
+        raw = {"services": {"redis": {"image": "redis:7.4@sha256:" + "a" * 64}}}
         pins = services["pins"](json.dumps(raw))
         first = services["run_args"]("redis", pins["redis"], None)
         self.assertIn("--network=none", first)
@@ -225,6 +320,7 @@ class Development(unittest.TestCase):
                     )
                 )
         for bad in (
+            json.dumps(raw).replace("7.4", "7x4"),
             '{"services":{"redis":{"image":"redis:latest"}}}',
             '{"services":{},"services":{}}',
         ):
@@ -235,6 +331,64 @@ class Development(unittest.TestCase):
             patch.dict(services["start"].__globals__, PINS=self.root / "missing"),
         ):
             services["start"](self.work, ["redis"], pins)
+
+    def test_development_verdict_and_cleanup(self):
+        pilot = runpy.run_path(str(ROOT / "scripts/check-development"))
+        for success in (True, False):
+            report = self.root / f"result-{success}.json"
+            deleted = []
+            leaders = []
+
+            def command(argv, **kw):
+                output = b""
+                if argv[0] == "git":
+                    return subprocess.CompletedProcess(argv, 0)
+                self.assertEqual(argv[0], "cell")
+                if argv[1:3] == ["run", "--help"]:
+                    output = b"DIR:cow"
+                elif argv[1] == "new":
+                    output = b"a" * 32
+                elif argv[1] == "export":
+                    Path(argv[4]).write_bytes(b"+edited\n")
+                elif argv[1] == "delete":
+                    deleted.append(argv[-1])
+                elif argv[1] == "inspect":
+                    output = json.dumps(
+                        dict(cell=argv[2], vm="Stopped", gateway=None)
+                    ).encode()
+                elif "--service" in argv:
+                    leaders.append(argv[argv.index("--service") + 1])
+                    compile(argv[-1], "worker", "exec")
+                    if not success:
+                        raise subprocess.CalledProcessError(1, ["synthetic"])
+                return subprocess.CompletedProcess(argv, 0, stdout=output)
+
+            with (
+                patch("sys.argv", ["pilot", "--services", "--report", str(report)]),
+                patch.object(Path, "home", return_value=self.root),
+                patch("subprocess.run", side_effect=command) as run,
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                with (
+                    contextlib.nullcontext()
+                    if success
+                    else self.assertRaises(subprocess.CalledProcessError)
+                ):
+                    pilot["main"]()
+                self.assertEqual(deleted, ["a" * 32])
+                self.assertEqual(
+                    leaders, ["redis", "postgres"] if success else ["redis"]
+                )
+                verdict = json.loads(report.read_bytes())
+                self.assertEqual(verdict["passed"], success)
+                self.assertEqual(verdict["checks"][-1], "delete")
+                self.assertNotIn("pilot-dev-", report.read_text())
+                self.assertEqual(report.stat().st_mode & 0o777, 0o600)
+                run.reset_mock()
+                with self.assertRaises(SystemExit):
+                    pilot["main"]()
+                run.assert_not_called()
 
     def test_jobs(self):
         jobs = worker["Jobs"]()
@@ -295,6 +449,63 @@ class Development(unittest.TestCase):
         with self.assertRaises(ValueError):
             script["review"](folder, "f" * 64, "0.2.0", registry)
 
+    def test_https_transport_over_private_socket_pair(self):
+        import socket
+        import ssl
+        from concurrent.futures import ThreadPoolExecutor
+
+        server, certificate = runpy.run_path(str(ROOT / "egress-policy.py"))[
+            "session_ca"
+        ]()
+        client = ssl.create_default_context(cadata=certificate)
+
+        def exchange(payload, *, hostname="localhost"):
+            item = cell_directory.Fetch("https://example.org/file")
+            # Exercise the actual TLS transport with the fixture's certificate name.
+            # Replace only DNS and the transport socket. No listener or external connection.
+            item.host = hostname
+            left, right = socket.socketpair()
+            left.settimeout(3)
+            right.settimeout(3)
+
+            def reply():
+                with server.wrap_socket(right, server_side=True) as channel:
+                    request = channel.makefile("rb")
+                    with request:
+                        self.assertEqual(request.readline(), b"GET /file HTTP/1.1\r\n")
+                        while request.readline() not in (b"", b"\r\n"):
+                            pass
+                    channel.sendall(b"HTTP/1.1 200 OK\r\n" + payload)
+
+            with (
+                left,
+                right,
+                ThreadPoolExecutor(max_workers=1) as executor,
+                patch(
+                    "socket.getaddrinfo",
+                    return_value=[(0, 0, 0, 0, ("93.184.216.34", 443))],
+                ),
+                patch("socket.create_connection", return_value=left),
+                patch("ssl.create_default_context", return_value=client),
+            ):
+                task = executor.submit(reply)
+                result = item.read()
+                task.result()
+                return result
+
+        self.assertEqual(exchange(b"Content-Length: 3\r\n\r\nabc"), b"abc")
+        self.assertEqual(
+            exchange(b"Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"), b"abc"
+        )
+        with self.assertRaisesRegex(ValueError, "incomplete|HTTPS download failed"):
+            exchange(b"Content-Length: 4\r\n\r\nabc")
+        with self.assertRaisesRegex(ValueError, "HTTPS download failed") as err:
+            exchange(b"Content-Length: 3\r\n\r\nabc", hostname="example.org")
+        self.assertIsInstance(err.exception.__cause__, ssl.SSLCertVerificationError)
+        with patch("socket.getaddrinfo", side_effect=socket.gaierror()):
+            with self.assertRaisesRegex(ValueError, "resolve"):
+                cell_directory.Fetch("https://example.org/file").read()
+
     def test_fetch_pins_connection_without_redirects(self):
         item = cell_directory.Fetch("https://example.org/data")
         with (
@@ -322,6 +533,16 @@ class Development(unittest.TestCase):
             response.getheader.return_value = "identity"
             response.read1.side_effect = [b"hello", b""]
             self.assertEqual(item.read(), b"hello")
+
+    def test_agent_instructions_preserve_only_selected_services(self):
+        guest["service_instructions"](["redis"])
+        self.stage()
+        notes = self.work / "AGENTS.md"
+        text = notes.read_text()
+        self.assertIn("REDIS_URL", text)
+        self.assertNotIn("DATABASE_URL", text)
+        self.assertIn("Edit source in /project", text)
+        self.assertEqual(notes.stat().st_mode & 0o777, 0o444)
 
     def test_worker_scope(self):
         (self.work / "project").mkdir()

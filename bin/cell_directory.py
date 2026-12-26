@@ -249,7 +249,12 @@ class Fetch:
 
         # Resolve once, reject mixed answers and pin the actual connection.
         # IPv4 only, with the original DNS name for HTTP, TLS and certificate checks.
-        records = socket.getaddrinfo(self.host, 443, socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            records = socket.getaddrinfo(
+                self.host, 443, socket.AF_INET, socket.SOCK_STREAM
+            )
+        except socket.gaierror as exc:
+            raise ValueError("Could not resolve the HTTPS input hostname") from exc
         addresses = [ipaddress.IPv4Address(record[4][0]) for record in records]
         if not addresses or any(
             not ip.is_global or ip.is_multicast or ip.is_reserved for ip in addresses

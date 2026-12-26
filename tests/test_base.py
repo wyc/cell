@@ -157,7 +157,7 @@ class Base(unittest.TestCase):
         with (
             patch("sys.platform", "linux"),
             patch.object(self.cli["cell_linux"], "isolate"),
-            patch.dict(self.cli["main"].__globals__, require_backend=Mock()),
+            patch("shutil.which", return_value=None),
             patch.object(self.cli["cell_local"], "policy", side_effect=AssertionError),
         ):
             self.command("new", "box", "--dry-run")
@@ -179,6 +179,8 @@ class Base(unittest.TestCase):
             config = self.cli["cfg"](self.home / "cells/box")
             self.assertEqual(config["model"], self.cli["MODEL"])
             self.assertNotIn("local_digest", config)
+            with self.assertRaisesRegex(self.cli["ModelSetupError"], "Node.js"):
+                self.cli["require_backend"](config["model"])
         self.assertEqual(self.actions, ["clone"])
 
     def test_linux_new_offline_cannot_use_shared_near_key(self):

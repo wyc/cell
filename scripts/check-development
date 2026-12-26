@@ -2,11 +2,14 @@
 """Smoke test the installed worker on a new disposable pilot, without inference."""
 
 import argparse
+import json
+import os
 from pathlib import Path
 import re
 import secrets
 import subprocess
 import tempfile
+import time
 
 
 def main():
@@ -14,7 +17,31 @@ def main():
     parser.add_argument(
         "--services", action="store_true", help="also check both preinstalled services"
     )
+    parser.add_argument(
+        "--report", type=Path, help="write a new status-only JSON report"
+    )
     args = parser.parse_args()
+    report = {"schema": 1, "services": args.services, "checks": [], "passed": False}
+    started = time.monotonic()
+    stream = None
+    if args.report:
+        try:
+            fd = os.open(args.report, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
+        except FileExistsError:
+            parser.error("Choose a new report path")
+        stream = os.fdopen(fd, "w")
+    try:
+        pilot(args, report["checks"])
+        report["passed"] = True
+    finally:
+        if stream is not None:
+            with stream:
+                report["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+                json.dump(report, stream)
+                stream.write("\n")
+
+
+def pilot(args, checks):
     name = "pilot-dev-" + secrets.token_hex(5)
 
     def run(*argv, capture=False):
@@ -32,6 +59,7 @@ def main():
     generation = result.splitlines()[-1].decode("ascii")
     if not re.fullmatch("[a-f0-9]{32}", generation):
         raise SystemExit("Unconfirmed pilot generation. Inspect " + name)
+    checks.append("create")
     try:
         with tempfile.TemporaryDirectory(dir=Path.home(), prefix="cell-dev-") as tmp:
             source = Path(tmp) / "source"
@@ -57,6 +85,7 @@ def main():
             subprocess.run(
                 ["git", "apply", "--check", str(patch)], cwd=source, check=True
             )
+            checks.append("project_resume_and_patch")
             print(
                 "PASS editable snapshot, encrypted resume, discarded scratch and patch",
                 flush=True,
@@ -64,31 +93,40 @@ def main():
             if args.services:
                 check = """
 import os,socket
+assert os.environ["REDIS_URL"] == "redis://127.0.0.1:6379/0"
+assert os.environ["DATABASE_URL"] == "postgresql://postgres@127.0.0.1:5432/postgres"
 if socket.if_nameindex() != [(1,'lo')] or any(os.path.exists(p) for p in ('/var/run/docker.sock','/run/cell-engine','/run/containerd')):
     raise SystemExit('Unexpected service boundary')
 with socket.create_connection(('127.0.0.1',6379),timeout=4) as redis:
     redis.sendall(b'PING\\r\\n')
     if redis.recv(7, socket.MSG_WAITALL) != b'+PONG\\r\\n':
         raise SystemExit('Redis unavailable')
+    redis.sendall(b'GET cell-pilot\\r\\n')
+    if redis.recv(5, socket.MSG_WAITALL) != b'$-1\\r\\n':
+        raise SystemExit('Redis data carried over')
+    redis.sendall(b'SET cell-pilot test\\r\\n')
+    if redis.recv(5, socket.MSG_WAITALL) != b'+OK\\r\\n':
+        raise SystemExit('Redis write failed')
 with socket.create_connection(('127.0.0.1',5432),timeout=4) as db:
     db.sendall(bytes.fromhex('0000000804d2162f'))
     if db.recv(1) not in (b'S',b'N'):
         raise SystemExit('Postgres unavailable')
 """
-                run(
-                    "run",
-                    name,
-                    "--incognito",
-                    "--service",
-                    "redis",
-                    "--service",
-                    "postgres",
-                    "--exec",
-                    "python3",
-                    "-IB",
-                    "-c",
-                    check,
-                )
+                for leader, follower in (("redis", "postgres"), ("postgres", "redis")):
+                    run(
+                        "run",
+                        name,
+                        "--incognito",
+                        "--service",
+                        leader,
+                        "--service",
+                        follower,
+                        "--exec",
+                        "python3",
+                        "-IB",
+                        "-c",
+                        check,
+                    )
                 run(
                     "run",
                     name,
@@ -99,9 +137,20 @@ with socket.create_connection(('127.0.0.1',5432),timeout=4) as db:
                     "-c",
                     "import socket,errno;raise SystemExit(any(socket.socket().connect_ex(('127.0.0.1',p))!=errno.ECONNREFUSED for p in (5432,6379)))",
                 )
+                checks.append("services_and_separation")
                 print("PASS Redis, PostgreSQL and next-session separation", flush=True)
+        state = json.loads(run("inspect", name, "--json", capture=True))
+        if (
+            state.get("cell") != name
+            or state.get("vm") != "Stopped"
+            or state.get("gateway") is not None
+            or state.get("standby")
+        ):
+            raise SystemExit("Pilot VM cleanup unconfirmed")
+        checks.append("stopped")
     finally:
         run("delete", name, "--confirm", generation)
+        checks.append("delete")
 
 
 if __name__ == "__main__":

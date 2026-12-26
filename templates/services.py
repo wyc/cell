@@ -6,8 +6,10 @@ import os
 from pathlib import Path
 import re
 import socket
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 PINS = Path("/etc/cell-services.json")
@@ -16,7 +18,7 @@ UNIT = "cell-services.service"
 DOCKER = ["/usr/bin/docker", "--host", "unix:///run/cell-engine/engine.sock"]
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/run/cell-engine"}
 SPECS = {
-    "redis": ("redis:7-bookworm", 6379, "/data", ["redis-cli", "ping"]),
+    "redis": ("redis:7.4", 6379, "/data", ["redis-cli", "ping"]),
     "postgres": (
         "postgres:16-bookworm",
         5432,
@@ -49,7 +51,9 @@ def pins(raw):
             or not isinstance(conf, dict)
             or set(conf) != {"image"}
             or not isinstance(conf["image"], str)
-            or not re.fullmatch(SPECS[name][0] + r"@sha256:[0-9a-f]{64}", conf["image"])
+            or not re.fullmatch(
+                re.escape(SPECS[name][0]) + r"@sha256:[0-9a-f]{64}", conf["image"]
+            )
         ):
             raise ValueError(
                 "Expected a pinned Redis or Postgres service with only an image"
@@ -71,8 +75,8 @@ def engine():
         "-p",
         "Delegate=yes",
         "-p",
-        "TimeoutStopSec=15",
-        "/usr/bin/dockerd",
+        "TimeoutStopSec=8",
+        shutil.which("dockerd", path=ENV["PATH"]) or "/usr/bin/dockerd",
         "--host=unix:///run/cell-engine/engine.sock",
         "--exec-root=/run/cell-engine/exec",
         "--data-root=/var/lib/cell-engine",
@@ -134,15 +138,15 @@ def run_args(name, image, leader):
     return args
 
 
-def docker(*args, check=True):
+def docker(*args, check=True, timeout=20):
     return subprocess.run(
         [*DOCKER, *args],
         cwd="/",
         env=ENV,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        timeout=20,
+        stderr=None if check and __name__ == "__main__" else subprocess.DEVNULL,
+        timeout=timeout,
         check=check,
     )
 
@@ -155,12 +159,18 @@ def wait_ready(*args):
         time.sleep(0.3)
 
 
+class ServiceUnavailable(ValueError):
+    """The selected guest does not contain the operator-approved images."""
+
+
 def start(work, names, approved):
     if not names or len(set(names)) != len(names) or not set(names) <= approved.keys():
         raise ValueError("Unsupported service selection")
     installed = pins(PINS.read_bytes()) if PINS.exists() else {}
     if any(installed.get(name) != approved[name] for name in names):
-        raise ValueError("Service image unavailable. Refresh the service-enabled base")
+        raise ServiceUnavailable(
+            "Service image unavailable. Refresh the service-enabled base"
+        )
     ENGINE.mkdir(mode=0o700)
     (work / "engine").touch(exist_ok=False)
     subprocess.run(engine(), check=True, timeout=20)
@@ -230,10 +240,53 @@ def network(work):
 
 def stop(work):
     if (work / "engine").exists():
-        subprocess.run(["/usr/bin/systemctl", "stop", UNIT], check=True, timeout=25)
+        try:
+            # Remove dependants before the container that owns the network.
+            for name in reversed(selected(work)):
+                docker(
+                    "rm", "--force", "--volumes", "cell-" + name, check=False, timeout=3
+                )
+        finally:
+            subprocess.run(["/usr/bin/systemctl", "stop", UNIT], check=True, timeout=10)
 
 
-if __name__ == "__main__":
+def verify_build():
+    """Run only on the synthetic clean base. Never open a session or operator files."""
+    approved = pins(PINS.read_bytes())
+    if not approved:
+        raise ValueError("Missing service images")
+    with tempfile.TemporaryDirectory(dir="/run") as directory:
+        work = Path(directory)
+        try:
+            start(work, list(approved), approved)
+            if "redis" in approved:
+                if (
+                    docker("exec", "cell-redis", "redis-cli", "ping").stdout.strip()
+                    != b"PONG"
+                ):
+                    raise RuntimeError("Redis readiness failed")
+            if "postgres" in approved:
+                result = docker(
+                    "exec",
+                    "cell-postgres",
+                    "psql",
+                    "-h",
+                    "127.0.0.1",
+                    "-U",
+                    "postgres",
+                    "-Atc",
+                    "SELECT 42",
+                )
+                if result.stdout.strip() != b"42":
+                    raise RuntimeError("Postgres query failed")
+        finally:
+            stop(work)
+    print("PASS pinned guest services, private loopback and shutdown")
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--verify-build"]:
+    verify_build()
+elif __name__ == "__main__":
     # Only the clean guest builder may fetch images, before any user data.
     for ref in pins(Path(sys.argv[1]).read_bytes()).values():
         print(ref)
