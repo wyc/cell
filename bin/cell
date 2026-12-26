@@ -3387,7 +3387,8 @@ def stage_services(target, a):
     if not names:
         return
     raw = read(TEMPLATES / "services.json", 4096)
-    approved = runpy.run_path(str(TEMPLATES / "services.py"))["pins"](raw)
+    runtime = runpy.run_path(str(TEMPLATES / "services.py"))
+    approved = runtime["pins"](raw)
     if not set(names) <= approved.keys():
         raise StartupError(
             "The installed service catalog does not include this selection."
@@ -3405,7 +3406,7 @@ def stage_services(target, a):
             "services",
             *names,
             input=raw,
-            timeout=190,
+            timeout=360,
             stdout=subprocess.DEVNULL,
             no_start=True,
         )
@@ -3414,6 +3415,8 @@ def stage_services(target, a):
             raise StartupError(
                 "The guest lacks the selected service images. Run cell image build --refresh --services and rebuild any prepared worker template."
             ) from exc
+        if message := runtime["failure_message"](exc.returncode):
+            raise StartupError(message) from exc
         raise
     cell_inspect.phase("Staging files")
 
@@ -5368,7 +5371,7 @@ def build_base(previous, stamp, refresh, *, services=False):
                 "cell-verify",
                 "/usr/local/sbin/cell-verify",
                 *verifier_args,
-                timeout=390 if services else 165,
+                timeout=570 if services else 165,
                 input=update,
                 stdin=subprocess.DEVNULL if update is None else None,
             )

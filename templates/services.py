@@ -151,11 +151,50 @@ def docker(*args, check=True, timeout=20):
     )
 
 
+# Keep routine probes short. VFS copies the image tree when creating a
+# container, which can take much longer on a nested, cold virtual disk.
+CREATE_TIMEOUT = 90
+STAGES = {
+    80: "starting the private container engine",
+    81: "creating Redis",
+    82: "waiting for Redis readiness",
+    83: "creating PostgreSQL",
+    84: "waiting for PostgreSQL readiness",
+    85: "checking the private service network",
+}
+
+
+class ServiceFailure(RuntimeError):
+    def __init__(self, code, timed_out):
+        self.status = code + (10 if timed_out else 0)
+        super().__init__(failure_message(self.status))
+
+
+def failure_message(status):
+    if status in STAGES:
+        return f"Service setup failed while {STAGES[status]}."
+    if status - 10 in STAGES:
+        return f"Service setup timed out while {STAGES[status - 10]}."
+    return None
+
+
+@contextlib.contextmanager
+def stage(code):
+    # Only a fixed status crosses the guest boundary. No daemon output or
+    # guest-controlled strings are printed to an operator's terminal.
+    try:
+        yield
+    except (TimeoutError, subprocess.TimeoutExpired) as exc:
+        raise ServiceFailure(code, True) from exc
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+        raise ServiceFailure(code, False) from exc
+
+
 def wait_ready(*args):
     deadline = time.monotonic() + 40
     while docker(*args, check=False).returncode:
         if time.monotonic() >= deadline:
-            raise RuntimeError("Guest service readiness timed out")
+            raise TimeoutError("Guest service readiness timed out")
         time.sleep(0.3)
 
 
@@ -171,14 +210,25 @@ def start(work, names, approved):
         raise ServiceUnavailable(
             "Service image unavailable. Refresh the service-enabled base"
         )
-    ENGINE.mkdir(mode=0o700)
-    (work / "engine").touch(exist_ok=False)
-    subprocess.run(engine(), check=True, timeout=20)
-    wait_ready("info")
+    with stage(80):
+        ENGINE.mkdir(mode=0o700)
+        (work / "engine").touch(exist_ok=False)
+        subprocess.run(engine(), check=True, timeout=20)
+        wait_ready("info")
     for i, name in enumerate(names):
-        docker(*run_args(name, approved[name], names[0] if i else None))
-        wait_ready("exec", "cell-" + name, *SPECS[name][3])
+        code = {"redis": 81, "postgres": 83}[name]
+        with stage(code):
+            docker(
+                *run_args(name, approved[name], names[0] if i else None),
+                timeout=CREATE_TIMEOUT,
+            )
+        with stage(code + 1):
+            wait_ready("exec", "cell-" + name, *SPECS[name][3])
+    with stage(85):
+        verify_network(work, names)
 
+
+def verify_network(work, names):
     # systemd can hide the engine's namespace mounts from the guest. Resolve
     # the running leader through Docker, then pin its netns identity for joins.
     def leader_pid():

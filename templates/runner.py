@@ -2009,6 +2009,8 @@ def main():
             runtime["start"](WORK, args, runtime["pins"](sys.stdin.buffer.read(4097)))
         except runtime["ServiceUnavailable"]:
             return 78
+        except runtime["ServiceFailure"] as exc:
+            return exc.status
         service_instructions(args)
         return
     if mode == "repair" and not args:

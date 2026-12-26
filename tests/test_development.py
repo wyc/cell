@@ -217,7 +217,7 @@ class Development(unittest.TestCase):
 
     def test_missing_service_base(self):
         stage = cli["stage_services"]
-        for status in (78, 255):
+        for status in (78, 80, 93, 255):
             with (
                 patch.dict(stage.__globals__, TEMPLATES=ROOT / "templates"),
                 patch.dict(
@@ -227,9 +227,14 @@ class Development(unittest.TestCase):
                     ),
                 ),
             ):
+                expected = {
+                    78: "--refresh --services",
+                    80: "private container engine",
+                    93: "timed out while creating PostgreSQL",
+                }
                 error = (
-                    self.assertRaisesRegex(cli["StartupError"], "--refresh --services")
-                    if status == 78
+                    self.assertRaisesRegex(cli["StartupError"], expected[status])
+                    if status in expected
                     else self.assertRaises(subprocess.CalledProcessError)
                 )
                 with error:
@@ -268,6 +273,33 @@ class Development(unittest.TestCase):
             spawn(self.agent, "exec", [], self.work / "out")
             self.assertNotIn("--unshare-net", child.call_args.args[0])
             self.assertEqual(len(child.call_args.kwargs["pass_fds"]), 1)
+
+    def test_service_start_stages_and_timeout(self):
+        start = services["start"]
+        pins = ROOT / "templates/services.json"
+        approved = services["pins"](pins.read_bytes())
+
+        def docker(*args, **kw):
+            if args[0] == "run":
+                self.assertEqual(kw["timeout"], services["CREATE_TIMEOUT"])
+                if "--name=cell-postgres" in args:
+                    raise subprocess.TimeoutExpired(
+                        "private daemon details", kw["timeout"]
+                    )
+            return SimpleNamespace(returncode=0)
+
+        with (
+            patch.dict(
+                start.__globals__, PINS=pins, ENGINE=self.root / "engine", docker=docker
+            ),
+            patch("subprocess.run"),
+            self.assertRaises(services["ServiceFailure"]) as error,
+        ):
+            start(self.work, ["redis", "postgres"], approved)
+        self.assertEqual(error.exception.status, 93)
+        self.assertNotIn("private daemon details", str(error.exception))
+        self.assertFalse((self.work / "service-net").exists())
+        self.assertTrue((self.work / "engine").exists())
 
     def test_service_stop_order_and_engine_cleanup(self):
         (self.work / "engine").touch()

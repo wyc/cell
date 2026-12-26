@@ -50,7 +50,7 @@ def pilot(args, checks):
             check=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE if capture else None,
-            timeout=300,
+            timeout=540 if "--service" in argv else 300,
         ).stdout
 
     if b"DIR:cow" not in run("run", "--help", capture=True):
