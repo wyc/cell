@@ -12,20 +12,11 @@ import sys
 import tempfile
 import time
 
-PINS = Path("/etc/cell-services.json")
+ENABLED = Path("/etc/cell-service-engine")
 ENGINE = Path("/run/cell-engine")
 UNIT = "cell-services.service"
 DOCKER = ["/usr/bin/docker", "--host", "unix:///run/cell-engine/engine.sock"]
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/run/cell-engine"}
-SPECS = {
-    "redis": ("redis:7.4", 6379, "/data", ["redis-cli", "ping"]),
-    "postgres": (
-        "postgres:16-bookworm",
-        5432,
-        "/var/lib/postgresql/data",
-        ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
-    ),
-}
 
 
 def unique(items):
@@ -34,32 +25,108 @@ def unique(items):
     return dict(items)
 
 
+DIGEST = r"sha256:[0-9a-f]{64}"
+IMAGE = (
+    r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+:[\w.-]{1,128}@"
+    + DIGEST
+)
+
+
 def pins(raw):
-    if len(raw) > 4096:
+    if len(raw) > 65536:
         raise ValueError("Service file too large")
-    spec = json.loads(raw, object_pairs_hook=unique)
+    doc = json.loads(raw, object_pairs_hook=unique)
     if (
-        not isinstance(spec, dict)
-        or set(spec) != {"services"}
-        or not isinstance(spec["services"], dict)
+        not isinstance(doc, dict)
+        or set(doc) != {"services"}
+        or not isinstance(doc["services"], dict)
     ):
         raise ValueError("Expected a services object")
-    result = {}
-    for name, conf in spec["services"].items():
-        if (
-            name not in SPECS
-            or not isinstance(conf, dict)
-            or set(conf) != {"image"}
-            or not isinstance(conf["image"], str)
-            or not re.fullmatch(
-                re.escape(SPECS[name][0]) + r"@sha256:[0-9a-f]{64}", conf["image"]
-            )
+    for name, conf in doc["services"].items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", name) or not isinstance(
+            conf, dict
         ):
-            raise ValueError(
-                "Expected a pinned Redis or Postgres service with only an image"
+            raise ValueError("Invalid service name or definition")
+        if set(conf) - {
+            "image",
+            "user",
+            "ports",
+            "tmpfs",
+            "args",
+            "env",
+            "worker",
+            "probe",
+            "previous",
+        }:
+            raise ValueError("Unsupported service option")
+        previous = conf.get("previous", [])
+        if not isinstance(previous, list) or any(
+            not isinstance(v, str) or not re.fullmatch(DIGEST, v) for v in previous
+        ):
+            raise ValueError("Expected previous image digests")
+        if not re.fullmatch(IMAGE, conf.get("image", ""), re.ASCII) or not re.fullmatch(
+            r"[1-9]\d{0,7}:[1-9]\d{0,7}", conf.get("user", ""), re.ASCII
+        ):
+            raise ValueError("Expected a pinned registry image and non-root UID:GID")
+        ports = conf.get("ports")
+        if (
+            not isinstance(ports, list)
+            or not 1 <= len(ports) <= 8
+            or any(type(p) != int or not 1024 <= p <= 65535 for p in ports)
+        ):
+            raise ValueError("Expected unprivileged service ports")
+        mounts = conf.get("tmpfs", {})
+        if (
+            not isinstance(mounts, dict)
+            or any(
+                not re.fullmatch(
+                    r"/(?:var|data|run|opt|home|srv)(?:/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*",
+                    k,
+                )
+                or type(v) != int
+                or v <= 0
+                for k, v in mounts.items()
             )
-        result[name] = conf["image"]
-    return result
+            or sum(mounts.values()) > 512
+        ):
+            raise ValueError("Invalid service temporary storage")
+        for key in ("args", "probe"):
+            cmd = conf.get(key, [])
+            if not isinstance(cmd, list) or any(
+                not isinstance(v, str) or "\0" in v for v in cmd
+            ):
+                raise ValueError("Expected service argument array")
+        for key in ("env", "worker"):
+            env = conf.get(key, {})
+            if not isinstance(env, dict) or any(
+                not re.fullmatch("[A-Z][A-Z0-9_]*", k)
+                or not isinstance(v, str)
+                or not v.isprintable()
+                for k, v in env.items()
+            ):
+                raise ValueError("Invalid service environment")
+        for key, value in conf.get("worker", {}).items():
+            match = re.fullmatch(
+                r"[a-z][a-z0-9+.-]*://(?:[\w.-]+@)?127\.0\.0\.1:(\d{1,5})(?:/[\w./-]*)?",
+                value,
+                re.ASCII,
+            )
+            if not key.endswith("_URL") or not match or int(match[1]) not in ports:
+                raise ValueError("Worker URLs must use a selected loopback port")
+    return doc["services"]
+
+
+def selection(specs, names):
+    if (
+        not 1 <= len(names) <= 4
+        or len(set(names)) != len(names)
+        or not set(names) <= specs.keys()
+    ):
+        raise ValueError("Choose up to four different installed service definitions")
+    for key in ("ports", "worker"):
+        values = [v for name in names for v in specs[name].get(key, [])]
+        if len(values) != len(set(values)):
+            raise ValueError("Conflicting service ports or variables")
 
 
 def engine():
@@ -93,8 +160,8 @@ def engine():
     ]
 
 
-def run_args(name, image, leader):
-    _, _, volume, _ = SPECS[name]
+def run_args(name, image, leader, conf):
+    uid, gid = conf["user"].split(":")
     args = [
         "run",
         "--detach",
@@ -105,7 +172,7 @@ def run_args(name, image, leader):
         "--read-only",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
-        "--user=999:999",
+        "--user=" + conf["user"],
         "--memory=768m",
         "--memory-swap=768m",
         "--cpus=1",
@@ -113,37 +180,23 @@ def run_args(name, image, leader):
         "--log-driver=none",
         "--no-healthcheck",
         "--tmpfs=/tmp:rw,nodev,nosuid,noexec,size=64m",
-        "--tmpfs="
-        + volume
-        + ":rw,nodev,nosuid,noexec,uid=999,gid=999,mode=0700,size=384m",
     ]
-    if name == "postgres":
-        args += [
-            "--tmpfs=/var/run/postgresql:rw,nosuid,nodev,noexec,uid=999,gid=999,size=4m",
-            "--env=POSTGRES_HOST_AUTH_METHOD=trust",
-        ]
-    args.append(image)
-    if name == "redis":
-        args += [
-            "redis-server",
-            "--bind",
-            "127.0.0.1",
-            "--save",
-            "",
-            "--appendonly",
-            "no",
-        ]
-    else:
-        args += ["postgres", "-c", "listen_addresses=127.0.0.1"]
-    return args
+    for path, mb in conf.get("tmpfs", {}).items():
+        args.append(
+            f"--tmpfs={path}:rw,nodev,nosuid,noexec,uid={uid},gid={gid},mode=0700,size={mb}m"
+        )
+    args.extend(
+        "--env=" + key + "=" + value for key, value in conf.get("env", {}).items()
+    )
+    return [*args, image, *conf.get("args", [])]
 
 
-def docker(*args, check=True, timeout=20):
+def docker(*args, check=True, timeout=20, stdin=subprocess.DEVNULL):
     return subprocess.run(
         [*DOCKER, *args],
         cwd="/",
         env=ENV,
-        stdin=subprocess.DEVNULL,
+        stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=None if check and __name__ == "__main__" else subprocess.DEVNULL,
         timeout=timeout,
@@ -156,10 +209,10 @@ def docker(*args, check=True, timeout=20):
 CREATE_TIMEOUT = 90
 STAGES = {
     80: "starting the private container engine",
-    81: "creating Redis",
-    82: "waiting for Redis readiness",
-    83: "creating PostgreSQL",
-    84: "waiting for PostgreSQL readiness",
+    81: "loading OCI images",
+    82: "checking imported image identity",
+    83: "creating a service",
+    84: "waiting for service readiness",
     85: "checking the private service network",
 }
 
@@ -212,51 +265,65 @@ done
 """
 
 
-def wait_database(name):
-    timeout = {"postgres": 120, "redis": 40}[name]
-    docker(
-        "exec",
-        "cell-" + name,
-        "/bin/sh",
-        "-c",
-        PROBE,
-        "probe",
-        *SPECS[name][3],
-        timeout=timeout,
-    )
+def wait_ready(name, probe):
+    if probe:
+        docker(
+            "exec", "cell-" + name, "/bin/sh", "-c", PROBE, "probe", *probe, timeout=120
+        )
 
 
 class ServiceUnavailable(ValueError):
-    """The selected guest does not contain the operator-approved images."""
+    """The guest lacks the optional engine."""
 
 
-def start(work, names, approved):
-    if not names or len(set(names)) != len(names) or not set(names) <= approved.keys():
-        raise ValueError("Unsupported service selection")
-    installed = pins(PINS.read_bytes()) if PINS.exists() else {}
-    if any(installed.get(name) != approved[name] for name in names):
-        raise ServiceUnavailable(
-            "Service image unavailable. Refresh the service-enabled base"
-        )
+def start_engine(work):
+    if not ENABLED.is_file():
+        raise ServiceUnavailable("Rebuild the guest with the OCI engine")
     with stage(80):
         ENGINE.mkdir(mode=0o700)
         (work / "engine").touch(exist_ok=False)
         subprocess.run(engine(), check=True, timeout=20)
         wait_engine()
+
+
+def start(work, names, stream):
+    # Read only the framed header. Docker receives the remaining raw fd.
+    header = stream.readline(131073)
+    if not header.endswith(b"\n") or len(header) > 131072:
+        raise ValueError("Invalid service header")
+    doc = json.loads(header, object_pairs_hook=unique)
+    specs = pins(json.dumps({"services": doc["services"]}))
+    selection(specs, names)
+    ids = doc["ids"]
+    if (
+        set(names) != set(specs)
+        or set(ids) != set(names)
+        or any(not re.fullmatch(DIGEST, x) for x in ids.values())
+    ):
+        raise ValueError("Invalid service identity")
+    start_engine(work)
+    with stage(81):
+        docker("load", "--quiet", stdin=stream, timeout=300)
+    with stage(82):
+        for image in ids.values():
+            if (
+                docker("image", "inspect", "--format={{.Id}}", image).stdout.strip()
+                != image.encode()
+            ):
+                raise RuntimeError("Unexpected image ID")
     for i, name in enumerate(names):
-        code = {"redis": 81, "postgres": 83}[name]
-        with stage(code):
+        with stage(83):
             docker(
-                *run_args(name, approved[name], names[0] if i else None),
+                *run_args(name, ids[name], names[0] if i else None, specs[name]),
                 timeout=CREATE_TIMEOUT,
             )
-        with stage(code + 1):
-            wait_database(name)
+        with stage(84):
+            wait_ready(name, specs[name].get("probe"))
     with stage(85):
-        verify_network(work, names)
+        verify_network(work, names, specs)
 
 
-def verify_network(work, names):
+def verify_network(work, names, specs):
     # systemd can hide the engine's namespace mounts from the guest. Resolve
     # the running leader through Docker, then pin its netns identity for joins.
     def leader_pid():
@@ -275,11 +342,24 @@ def verify_network(work, names):
     target = work / "service-net"
     target.touch(mode=0o600, exist_ok=False)
     # Persist the verified path only in this session's root-owned scratch area.
-    target.write_text(json.dumps([pid, inode, names]))
+    env = {k: v for name in names for k, v in specs[name].get("worker", {}).items()}
+    target.write_text(json.dumps([pid, inode, names, env]))
     with network(work):
+        deadline = time.monotonic() + 120
         for name in names:
-            with socket.create_connection(("127.0.0.1", SPECS[name][1]), timeout=3):
-                pass
+            for port in specs[name]["ports"]:
+                while True:
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=3):
+                            break
+                    except ConnectionRefusedError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("Port readiness failed")
+                        time.sleep(0.5)
+
+
+def worker_env(work):
+    return json.loads((work / "service-net").read_bytes())[3]
 
 
 def selected(work):
@@ -289,7 +369,7 @@ def selected(work):
 
 @contextlib.contextmanager
 def network(work):
-    pid, inode, _ = json.loads((work / "service-net").read_bytes())
+    pid, inode, *_ = json.loads((work / "service-net").read_bytes())
     key = f"/proc/{int(pid)}/ns/net"
     original = os.open("/proc/self/ns/net", os.O_RDONLY)
     try:
@@ -329,42 +409,14 @@ def stop(work):
 
 
 def verify_build():
-    """Run only on the synthetic clean base. Never open a session or operator files."""
-    approved = pins(PINS.read_bytes())
-    if not approved:
-        raise ValueError("Missing service images")
     with tempfile.TemporaryDirectory(dir="/run") as directory:
         work = Path(directory)
         try:
-            start(work, list(approved), approved)
-            if "redis" in approved:
-                if (
-                    docker("exec", "cell-redis", "redis-cli", "ping").stdout.strip()
-                    != b"PONG"
-                ):
-                    raise RuntimeError("Redis readiness failed")
-            if "postgres" in approved:
-                result = docker(
-                    "exec",
-                    "cell-postgres",
-                    "psql",
-                    "-h",
-                    "127.0.0.1",
-                    "-U",
-                    "postgres",
-                    "-Atc",
-                    "SELECT 42",
-                )
-                if result.stdout.strip() != b"42":
-                    raise RuntimeError("Postgres query failed")
+            start_engine(work)
         finally:
             stop(work)
-    print("PASS pinned guest services, private loopback and shutdown")
+    print("PASS private OCI engine and shutdown")
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["--verify-build"]:
     verify_build()
-elif __name__ == "__main__":
-    # Only the clean guest builder may fetch images, before any user data.
-    for ref in pins(Path(sys.argv[1]).read_bytes()).values():
-        print(ref)

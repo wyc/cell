@@ -31,6 +31,10 @@ For example, the worker can bind its own `127.0.0.1:8080` while the relay listen
 
 With `--shell` or `--exec`, only the worker sandbox runs. The guest runner connects its standard streams to the operator. Cell starts no OpenCode controller, relay or model gateway.
 
+## Optional network profiles
+
+[Network profiles](NETWORK-PROFILES.md) select offline package and resource snapshots, temporary OCI services and HTTP fixtures. The operator can opt into a text preview of one worker HTTP endpoint for a saved run. This adds a host loopback listener with a private URL and a bounded guest request over the existing management channel. It does not enable Lima application forwarding. A worker can influence the displayed text. A local browser, its history and anyone with the session URL on that host enter the trust boundary for that content.
+
 ## Network enforcement
 
 The command worker has its own loopback network. It can run a local server and client together in a single tool call. It has no direct route to external DNS, the LAN, the host, another cell or the model controller. Cell does not publish the worker's application ports. Supply offline dependencies as inputs or through the worker image.
@@ -47,7 +51,7 @@ During Linux sessions, Lima sees a read-only resolver file pointing to loopback.
 
 An explicit `--fetch HTTPS_URL` asks the operator process to download a single public file before launch. URLs may be recorded in local command history. The worker receives a read-only snapshot. A `DIR:cow` input is also a snapshot and never creates a live share.
 
-With the optional [service pilot](DEVELOPMENT.md#optional-redis-and-postgresql), selected Redis and PostgreSQL containers and the worker share one loopback inside the disposable VM. They can communicate in both directions. The OpenCode controller stays in its own network namespace. Only a base explicitly built with `cell image build --services` includes the engine and database images. The service engine runs inside the guest with private networking. Cell uses [Docker's none network](https://docs.docker.com/engine/network/drivers/none/) for the first service and the same network namespace for subsequent services. The worker has no daemon socket. The ordinary host network test does not qualify this path. Test it separately with `./scripts/check-development --services`.
+With the optional [service pilot](DEVELOPMENT.md#optional-oci-services), selected OCI containers and the worker share one loopback inside the disposable VM. They can communicate in both directions. The OpenCode controller stays in its own network namespace. Only a base explicitly built with `cell image build --services` includes the engine. Only an explicit operator pull contacts a registry. The host verifies and transfers selected workspace images over the existing guest management channel. See [dependency replay](DEPENDENCY-REPLAY.md). The service engine runs inside the guest with private networking. Cell uses [Docker's none network](https://docs.docker.com/engine/network/drivers/none/) for the first service and the same network namespace for subsequent services. The worker has no daemon socket. The ordinary host network test does not qualify this path. Test it separately with `./scripts/check-development --services`.
 
 ## Read-only mounts
 
@@ -68,7 +72,7 @@ cell security network purple
 cell security network purple --json
 ```
 
-The command checks the effective Lima configuration and exits unsuccessfully if it violates policy. It reports the configured inference route. It does not test live packets, verify a provider or print raw VM settings. Cell checks the configuration before boot and on standby handoff.
+The command checks the effective Lima configuration and exits unsuccessfully if it violates policy. It reports the configured inference route and the installed profile options. It does not test live packets, verify a provider or print raw VM settings. Cell checks the configuration before boot and on standby handoff.
 
 [Lima forwarding rules](https://lima-vm.io/docs/config/port/) can expose guest services on host loopback. Cell requires a catch-all ignore rule for application ports. Management SSH is separate. If the report says the configuration is repairable, close the session and run the following while stopped.
 

@@ -60,6 +60,7 @@ GROUPS = {
         "inspect": ("templates", "Show the image, model and resources for a new cell"),
     },
     "workspace": {
+        "prepare": ("prepare-deps", "Prepare a pinned offline network snapshot"),
         "ls": ("workspaces", "List saved state and sessions"),
         "new": ("workspace", "Create a named workspace for an existing cell"),
         "chats": ("chats", "List, view, recover or delete saved conversations"),
@@ -83,7 +84,7 @@ GROUPS = {
             "prepare-image",
             "Cache a clean stopped template for a cell's worker on macOS",
         ),
-        "pull": ("images", "Fetch a pinned worker image with ORAS"),
+        "pull": ("images", "Fetch a pinned worker or project service image with ORAS"),
         "load": ("images", "Load a local OCI layout"),
         "verify": ("images", "Check cached layers against the image pin"),
         "rollback": ("rollback", "Restore the previous worker image"),

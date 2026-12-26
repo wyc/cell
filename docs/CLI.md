@@ -12,6 +12,15 @@ cell export example --patch ./example.patch
 
 Use the same source snapshot to resume. The agent works in a private copy at `/project`. The [development guide](DEVELOPMENT.md) explains temporary scratch space, job controls, one-file downloads, optional services and limits.
 
+For an existing cell, select an installed [network profile](NETWORK-PROFILES.md) for one run. Preparation may use the host network. Replay stays offline.
+
+```sh
+cell security network example
+cell workspace prepare example ./repo
+cell run example --network replay -m ./repo:cow --shell
+cell run example --network outage --preview 3000 --shell
+```
+
 ## One name per project
 
 ```sh
@@ -69,6 +78,8 @@ At launch, Cell warns when the saved workspace uses at least 90% of its byte or 
 After saving a nonempty encrypted outbox, Cell prints the number of files and a review command for the workspace. If the client exits successfully and the gateway then fails, Cell tries to collect final work and an encrypted draft before teardown. An interrupted client relies on earlier validated autosaves. Use `cell output ls NAME -w WORKSPACE --draft` to review drafts. Incognito has no workspace recovery.
 
 In `cell inspect NAME --json`, `cell_version` identifies the installed launcher. The running guest reports `guest_version` and `guest_modules_locked` at startup. Both are null for a stopped VM, an older unreported session or an unconfirmed boot. They describe startup checks only. A launcher update applies when you exit and reopen the workspace.
+
+During an active worker session, `cell inspect NAME --json` includes a `network` object with the selected profile, services started, preview status, worker policy and guest startup checks. Service names describe startup, not continuous health. The launcher reports host enforcement as `not_tested` because it does not run a host probe on every launch. Use `cell test network NAME` separately. No URLs, tokens, response bodies or host paths appear in the network object. The field disappears when the worker exits.
 
 Run `cell inspect NAME` while a session is open. Use `cell -i` to watch several cells. The optional `phase` and `autosave` fields in inspection JSON are live observations. A missing value means the status was unavailable or the operation has ended. Incognito has no workspace autosave.
 
@@ -228,9 +239,12 @@ options:
                         mount a live directory read-only at /mnt/NAME on
                         macOS, or edit one isolated snapshot with DIR:cow at
                         /project.
-  --service {redis,postgres}
-                        start a disposable service on worker loopback. Repeat
-                        for both.
+  --network PROFILE     use an installed offline profile such as replay or
+                        outage
+  --preview PORT        show a private local URL for a text preview of GET /
+                        in the worker
+  --service NAME        start a disposable service on worker loopback. Repeat
+                        for up to four.
   --fetch HTTPS_URL     import one public file into /input/resource.bin before
                         launch
   --keep-warm           preboot a clean macOS VM after this run for up to 10
@@ -303,6 +317,7 @@ Use `cell workspace chats reading --delete NUMBER_OR_ID` to remove a saved conve
 Use `--protect` when creating or restoring a workspace to use 1Password immediately. New backups from individually protected workspaces require it on restore. Older backups have no protection marker, so choose explicitly.
 
 ```text
+cell workspace prepare [-h] [--network PROFILE] NAME DIR
 cell workspace ls [-h] [--verbose] name
 cell workspace new [-h] [--protect] [--vault VAULT] [--account ACCOUNT] name workspace
 cell workspace chats [-h] [--delete NUMBER_OR_ID | --recover | --ids | --view [NUMBER_OR_ID]] name [workspace]
@@ -320,10 +335,12 @@ cell workspace traces [-h] [--keep N] [--apply] name [workspace]
 ### Image
 
 ```text
-cell image ls [-h] [--json]
+cell image ls [-h] [--for PROJECT] [--json]
 cell image build [-h] [--services] [--refresh | --manifest | --verify]
 cell image prepare [-h] [--clear] name
-cell image pull [-h] --from REGISTRY/REPO image
+cell image pull [-h] (--from REGISTRY/REPO | --for PROJECT)
+                       [--replace OLD_DIGEST]
+                       image
 cell image load [-h] directory
 cell image verify [-h] image
 cell image rollback [-h] [--dry-run] [--json] name

@@ -16,10 +16,18 @@ For a full macOS pilot run, exit sessions and stop standby VMs first. Leave `acm
 
 ```sh
 sudo ./setup-host.sh &&
-  ./scripts/qualify-release --vm --inference --report "rc2-$(date +%Y%m%d-%H%M%S).json"
+  ./scripts/qualify-release --vm --development --inference --report "rc2-$(date +%Y%m%d-%H%M%S).json"
 ```
 
-To skip paid inference, use `./scripts/qualify-release --vm` after installation. Both commands include the offline checks. A VM-only pass leaves inference unverified and `qualified` false.
+The development checks require ORAS on the operator host, Git, a [service-enabled base](DEVELOPMENT.md#optional-oci-services) and cached Purple and Folio workers. The operator fetches public pinned npm, crates.io and OCI artifacts. A base refresh can invalidate prepared templates. Check their bindings below before qualification.
+
+Omit `--inference` to skip billing, or use just `--vm` to omit the new public package and service downloads as well. Both partial runs leave `qualified` false. A requested development check must pass before paid inference.
+
+### Linux development gate
+
+Run `./scripts/qualify-release --linux-development --report rc2-linux.json` on a matching installed Linux checkout with ORAS, Git, KVM and a service-enabled base. It checks the runtime identity before and after the pilot, runs the doctor and VM tests, and exercises npm, previews, project continuity and OCI services. It requires neither a model nor Purple. Its report has scope `linux-development`. Check `checks["linux.development"].status`. This separate check always leaves macOS release qualification false.
+
+On an existing Ubuntu 24.04 host, `./scripts/linux-development --replace-base` first reinstalls the checkout and replaces the shared base. Keep cells stopped. Use `--reuse-base` for another check without installation or a base change. Both choices build ORAS in temporary operator storage if missing, with Ubuntu's Go packages as a bootstrap if needed. The helper deletes temporary build tools on exit and keeps a timestamped JSON report.
 
 ### What gets tested
 
@@ -29,6 +37,7 @@ To skip paid inference, use `./scripts/qualify-release --vm` after installation.
 - **Continuity** uses the project name alone. The base worker saves a file on exit code 23. An incognito run writes a different value at the same path. A normal run must restore the original bytes.
 - **Export** runs on all three pilots. The script opens each existing pilot with `cell run NAME -t TEMPLATE --exec …` using `acme` for the base, `folio` for documents and `purple` for development. Each writes one synthetic 17-byte report. The check compares the encrypted archive metadata to the completed session and requires zero links, audit records or trace records. It then checks `cell export NAME report.md DEST` using the latest outbox and `cell export NAME --session ID DEST` for the complete tree. Both write into a temporary directory. Wrong bytes, unexpected files or incorrect permissions fail the check. Only these synthetic exports use `--yes`. Interactive browsing still needs a terminal.
 - Qualification captures each new generation while Cell holds the creation lock. On exit from the VM checks it automatically erases those generations without an archive, including after a failed check. Shared templates and cached images remain. A missing generation, busy pilot or failed erase blocks qualification and paid inference. Check stderr for names that need review. A hard kill or power loss can leave pilots behind. Expiration alone does not remove them.
+- **Development** checks a denied cross-origin request, a disconnected browser, preview closure, two independent offline builds per package manager, and the saved project and patch. It runs both sample services in two orders, interrupts a third service session, then verifies the next worker has neither service. Qualification requires the complete ordered report including pilot deletion. It retains only fixed check names. The offline suite also simulates more than a day of renewals, transient provider failures, encrypted autosaves and interrupted chat recovery. This is a simulated clock, not an actual day of uptime.
 - **Inference readiness** checks `cell inspect acme --json` after offline and installation checks, before creating pilots. If Acme is busy the suite stops there. It checks again immediately before inference. If Acme became busy during the pilots, an interactive terminal lets you exit that session normally and press Return to recheck. Enter `q` to finish without billing. Noninteractive runs report `acme_busy` and exit unsuccessfully. The qualifier never stops Acme or retries a submitted inference request.
 - **Inference** additionally uses the existing stopped Acme cell and its approved NEAR 1214 route for two billable synthetic turns, JSON and streaming. This check requires a matching install and successful VM checks, including timing targets. It uses no saved conversation or mounted documents. It never changes approvals.
 
@@ -49,6 +58,8 @@ If both lines say `matches release pilot` and `True`, keep the templates. A simi
 | `template_storage_changed`, `template_marker_invalid` or `template_volume_mismatch` | Leave the template stopped. Check the storage and marker before attempting removal. A uniform device renumbering after reboot is handled automatically. |
 | `template_binding_mismatch` | Compare the worker image, resources and base with the prepared template. See [template management](MANAGEMENT.md) before replacing a shared template. |
 | `template_running`, `template_unfinished` or `template_prepare_failed` | Run `cell image prepare NAME` on a stopped cell of the same family for the specific error. |
+| `linux_doctor_failed` or `linux_vm_*_failed` | On the Linux host, run `cell system doctor && cell test vm` to see the synthetic diagnostic. Check the last completed phase before rebuilding anything. |
+| `development_*_failed` | The named check is the first missing pilot result. Check ORAS and the service base, then run the [development pilot](NETWORK-PROFILES.md) directly to see the tool output. |
 | `normal_warm_failed` or `forced_warm_failed` | The standby boot failed before the corresponding stop command ran. Check `cell system warm NAME` on an idle test cell. |
 | `normal_stop_failed` or `forced_stop_failed` | Check the pilot cleanup and erase results. Reproduce on a disposable standby with `cell stop NAME` or `cell stop NAME --force` respectively. |
 | `acme_busy` | Run `cell inspect acme`. Exit active work normally. If there is only a standby, cancel it with `cell stop acme`. |

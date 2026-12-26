@@ -45,6 +45,10 @@ The local trust command checks the staged files and their match to the cell conf
 
 ## Linux VM pilot
 
+### Test the installed development stack
+
+Run `./scripts/qualify-release --linux-development` from the matching checkout on a Linux KVM host with a service base, Git and ORAS. The [development gate](RELEASE.md#linux-development-gate) uses synthetic workspaces and public pinned downloads, with no provider or local model setup. The Qwen validation below remains a separate check.
+
 ### Test from a Mac
 
 Run this from the repository as your regular user. It requires Lima, Python 3, Apple Silicon with nested virtualization, internet access during provisioning and room for a second Ubuntu VM inside the first.
@@ -53,7 +57,9 @@ Run this from the repository as your regular user. It requires Lima, Python 3, A
 ./scripts/test-linux-vm
 ```
 
-For the [development pilot](DEVELOPMENT.md#optional-redis-and-postgresql), run `./scripts/test-linux-vm --development` instead. It also downloads the pinned Redis and PostgreSQL images in the nested guest and tests the editable project, patch, service connections and session cleanup. Ordinary labs skip Docker.
+For the [development pilot](DEVELOPMENT.md#optional-oci-services), run `./scripts/test-linux-vm --development` instead. It installs ORAS with Go in the disposable outer lab, prepares the example OCI images there and tests the editable project, patch, service connections and session cleanup. Ordinary labs skip Docker.
+
+For the network pilot, run `./scripts/test-linux-vm --network`. It tests a temporary HTTPS endpoint with a synthetic token, builds the regular guest, checks offline replay, a simulated outage and local text preview, then installs a pinned public npm dependency twice in fresh workers. It also runs `cell test vm`. This lab does not install Purple or test Cargo.
 
 The script creates a new Lima home under `/private/tmp` with a 6 CPU, 14 GiB Ubuntu lab and a 96 GiB sparse disk. It disables host directory mounts and SSH agent forwarding. It streams an explicit list of source files and bundled verifiers. Inspect that list with `./scripts/test-linux-vm --pack | tar -tf -`. It installs packages in the lab, checks the [Lima 2.2.1 release manifest](https://github.com/lima-vm/lima/releases/tag/v2.2.1) and archive, then installs Cell and runs the Linux checks below. No Mac Cell installation, model, policy or credential is needed.
 

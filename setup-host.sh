@@ -111,7 +111,7 @@ fi
 id "$OPERATOR" >/dev/null 2>&1 || { echo "$PROG: no operator user $OPERATOR" >&2; exit 2; }
 
 SRC=$(cd "$(dirname "$0")" && pwd -P)
-for source in images/{acme,folio,purple}/cell.toml bin/cell bin/near-models.json bin/cell_{cli,dashboard,output,export,prompt,keys,key_operator,directory,mounts,bulk,resources,workbench,local,linux,providers,opencode,quota,billing,inspect,stop,watchdog,warm,lifecycle,checks,network,assurance,release,recovery,labels}.py templates/{runner,tool_mcp,tool_worker,workbench}.py templates/workbench-images.json \
+for source in images/{acme,folio,purple}/cell.toml bin/cell bin/near-models.json bin/cell_{cli,dashboard,output,export,prompt,keys,key_operator,directory,mounts,bulk,resources,workbench,oci_cache,replay,preview,local,linux,providers,opencode,quota,billing,inspect,stop,watchdog,warm,lifecycle,checks,network,assurance,release,recovery,labels}.py templates/{runner,tool_mcp,tool_worker,workbench,replay}.py templates/networks.json templates/workbench-images.json \
               scripts/install-status.py egress-policy.py model/{locked.mjs,wire.mjs,dcap.bundle.js,near.bundle.mjs,package.json}; do
   [[ -s "$SRC/$source" && ! -L "$SRC/$source" ]] || {
     echo "$PROG: missing or invalid Cell source $source" >&2

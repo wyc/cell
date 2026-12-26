@@ -234,6 +234,10 @@ def watch_lease():
         time.sleep(min(delay, 2))
 
 
+def replay_runtime():
+    return runpy.run_path(str(Path(__file__).with_name("replay.py")))
+
+
 def service_runtime():
     return runpy.run_path(str(Path(__file__).with_name("services.py")))
 
@@ -550,13 +554,13 @@ def extend_instructions(text):
     pending.replace(notes)
 
 
-def service_instructions(names):
-    variables = {"redis": "REDIS_URL", "postgres": "DATABASE_URL"}
-    extend_instructions(
-        "Temporary databases are available through these workspace_shell environment variables. "
-        + ", ".join(variables[name] for name in names)
-        + ". Data is discarded on exit. Use synthetic test data."
-    )
+def service_instructions(variables):
+    if variables:
+        extend_instructions(
+            "Temporary services are available through these workspace_shell environment variables. "
+            + ", ".join(sorted(variables))
+            + ". Data is discarded on exit. Use synthetic test data."
+        )
 
 
 def stage_project(agent, stream):
@@ -905,11 +909,9 @@ def command(uid, gid, mode, args, out, *, chat=False, private=False):
         )
         env["PATH"] = "/usr/bin:/bin"
         if (WORK / "service-net").exists():
-            names = service_runtime()["selected"](WORK)
-            if "redis" in names:
-                env["REDIS_URL"] = "redis://127.0.0.1:6379/0"
-            if "postgres" in names:
-                env["DATABASE_URL"] = "postgresql://postgres@127.0.0.1:5432/postgres"
+            env.update(service_runtime()["worker_env"](WORK))
+        if mode != "preview" and (WORK / "replay").is_dir():
+            env.update(replay_runtime()["environment"](WORK / "replay"))
         if FOLIO:
             env.update(
                 FONTCONFIG_FILE="/usr/share/folio/fonts.conf",
@@ -1079,6 +1081,15 @@ def command(uid, gid, mode, args, out, *, chat=False, private=False):
             cmd += ["--ro-bind", source, target]
     if tools:
         cmd += ["--bind", str(WORK / "cache"), "/home/agent/.cache"]
+        if mode != "preview" and (WORK / "replay").is_dir():
+            cmd += [
+                "--ro-bind",
+                str(WORK / "replay"),
+                "/replay",
+                "--ro-bind",
+                str(Path(__file__).with_name("replay.py")),
+                "/run/replay.py",
+            ]
     if controller:
         for name in ("passwd", "group"):
             cmd += ["--ro-bind", str(WORK / ("controller-" + name)), "/etc/" + name]
@@ -1659,7 +1670,8 @@ def start_tools(agent, out, chat):
             )
         child.close()
         try:
-            control.settimeout(10)
+            # Crate validation and extraction run under the worker UID before readiness.
+            control.settimeout(90 if (WORK / "replay/plan").is_file() else 10)
             if control.recv(1) != b"1":
                 raise RuntimeError("isolated tool startup failed")
             reservation.close()
@@ -2003,15 +2015,29 @@ def main():
         prepare(agent, json.load(sys.stdin))
         return
     check_ram()
+    if mode == "replay" and not args and (WORK / "access").is_file():
+        runtime = replay_runtime()
+        runtime["stage"](WORK, sys.stdin.buffer)
+        variables = runtime["environment"](WORK / "replay")
+        if variables:
+            extend_instructions(
+                "Offline replay is active. Worker variables: "
+                + ", ".join(sorted(variables))
+                + ". Keep generated artifacts in disposable storage. No live downloads."
+            )
+        return
+    if mode == "web-preview" and not args and (WORK / "replay/plan").is_file():
+        sys.stdout.buffer.write(replay_runtime()["capture"](WORK))
+        return
     if mode == "services" and args and (WORK / "access").is_file():
         runtime = service_runtime()
         try:
-            runtime["start"](WORK, args, runtime["pins"](sys.stdin.buffer.read(4097)))
+            runtime["start"](WORK, args, sys.stdin.buffer.raw)
         except runtime["ServiceUnavailable"]:
             return 78
         except runtime["ServiceFailure"] as exc:
             return exc.status
-        service_instructions(args)
+        service_instructions(runtime["worker_env"](WORK))
         return
     if mode == "repair" and not args:
         return repair_worker(agent)

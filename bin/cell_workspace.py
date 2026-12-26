@@ -89,7 +89,7 @@ def _derive(master, generation, workspace, purpose):
 
 
 def state_context(generation, workspace, kind, object_id):
-    if kind not in {"index", "chat", "files", "input", "out"}:
+    if kind not in {"index", "chat", "files", "input", "out", "oci", "deps"}:
         raise ValueError("invalid state kind")
     return encode(["workspace-v1", generation, workspace, kind, object_id])
 
@@ -275,7 +275,7 @@ class Workspace:
         self.trace_key = _derive(secret, self.generation, self.id, "audit")
         self._keys = {
             kind: _derive(secret, self.generation, self.id, kind)
-            for kind in ("index", "files", "input", "chat", "out")
+            for kind in ("index", "files", "input", "chat", "out", "oci", "deps")
         }
 
     def __init__(
@@ -635,7 +635,7 @@ class Workspace:
         data = _read(path, size, self._keys[kind], self._context(kind, oid))
         if len(data) != size:
             raise ValueError("invalid workspace object size")
-        if kind not in ("chat", "out"):
+        if kind not in ("chat", "out", "oci", "deps"):
             work_content(data[:4])
         return data
 
@@ -1125,6 +1125,11 @@ class Workspace:
 
     @staticmethod
     def _references(index):
+        for ref in index.get("replay", {}).get("blobs", {}).values():
+            yield "deps", ref
+        for chunks in index.get("oci", {}).get("blobs", {}).values():
+            for ref in chunks:
+                yield "oci", ref
         active = index.get("active", {})
         for ref in active.get("files", {}).values():
             yield "files", ref

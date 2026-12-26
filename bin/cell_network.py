@@ -130,7 +130,7 @@ def require_policy(problems, *, error=ValueError):
         )
 
 
-def report(name, status, problems, platform, route, as_json):
+def report(name, status, problems, platform, route, as_json, *, profiles=None):
     # Never echo raw Lima fields, user-provided endpoints, cell paths or credentials.
     result = dict(
         cell=name,
@@ -146,6 +146,7 @@ def report(name, status, problems, platform, route, as_json):
         forwarding_policy="none_except_management_ssh",
         inference=route,
         live_tested=False,
+        installed_profiles=profiles or {},
     )
     if as_json:
         print(json.dumps(result))
@@ -171,6 +172,19 @@ def report(name, status, problems, platform, route, as_json):
                 else "macOS process sandbox"
             )
         )
+        if profiles:
+            print("Available offline profiles (select with --network)")
+            for profile, row in profiles.items():
+                features = []
+                if row["dependencies"]:
+                    features.append("locked packages")
+                if row["private_resource"]:
+                    features.append("private resource")
+                if row["services"]:
+                    features.append(f"{row['services']} services")
+                if row["fixtures"]:
+                    features.append(f"{row['fixtures']} HTTP fixtures")
+                print(f"  {profile}    " + (", ".join(features) or "private loopback"))
         print("Configured inference    " + route)
         print("Configuration only. No VM or network test was started.")
     if problems:
@@ -286,7 +300,9 @@ def check_linux_route(root, c, session, guest, socket_factory):
     with socket.socket() as outside:
         outside.bind((LOCAL, c["port"]))
         outside.listen(1)
-        token = check_route(root, c, session, guest, False, socket_factory=socket_factory)
+        token = check_route(
+            root, c, session, guest, False, socket_factory=socket_factory
+        )
         if select.select([outside], [], [], 0)[0]:
             raise ValueError(
                 "Host listener observed unexpected traffic. "

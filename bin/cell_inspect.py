@@ -537,6 +537,11 @@ def report(
         version = standby.get("guest_version")
     if not running or not valid_version(version):
         version = None
+    if not running or standby:
+        progress_state.pop("network", None)
+    network = progress_state.get("network")
+    if network:
+        network["guest_checks"] = "passed" if version else "unknown"
     if as_json:
         result = dict(cell=name, vm=vm, gateway=data, **progress_state)
         result["guest_version"] = version
@@ -580,6 +585,16 @@ def report(
     if progress_state:
         for line in progress_lines(progress_state):
             print(line)
+    if network:
+        print(f"Network  {network['profile']}  ·  worker policy  private loopback")
+        print("  Services started  " + (", ".join(network["services"]) or "none"))
+        print("  Local text preview  " + ("active" if network["preview"] else "off"))
+        print("  Guest startup checks  " + network["guest_checks"])
+        print(
+            "  Host enforcement untested in this session. Run cell test network "
+            + name
+            + " after exit."
+        )
     if standby and data is None:
         phase = standby["phase"]
         if phase == "ready":
@@ -622,7 +637,8 @@ def report(
             "  Workspace tmpfs, restricted privileges, isolated command worker  "
             + ("passed" if data["preflight"] else "awaiting guest confirmation")
         )
-    print("  Host network enforcement requires a separate cell test network run")
+    if not network:
+        print("  Host network enforcement requires a separate cell test network run")
     if "relay" in data:
         relay = data["relay"]
         print(
@@ -921,6 +937,75 @@ def checked_guest(version):
         fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, _GUEST_READY)
 
 
+# The phase file stays empty, including for private runs. Publish only
+# validated catalog labels, never URLs, host ports or configuration values.
+# Each slot holds a length and up to 31 letters. Four services at most.
+_NET_READY = 4200  # follows _RC_OFFSET + 999
+_NET_LABELS = "abcdefghijklmnopqrstuvwxyz0123456789-"
+
+
+@contextlib.contextmanager
+def active_network(profile, services, preview):
+    fd = _progress.get()
+    names = (profile, *services)
+    if (
+        fd is None
+        or len(names) > 5
+        or not all(re.fullmatch("[a-z][a-z0-9-]{0,30}", s) for s in names)
+    ):
+        yield
+        return
+    try:
+        with contextlib.suppress(OSError):
+
+            def mark(offset):
+                fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, offset)
+
+            for i, name in enumerate(names):
+                start = _NET_READY + 64 + i * 1200
+                mark(start + len(name))
+                for j, letter in enumerate(name):
+                    mark(start + 32 + j * len(_NET_LABELS) + _NET_LABELS.index(letter))
+            mark(_NET_READY + 1 + len(services))
+            if preview:
+                mark(_NET_READY + 6)
+            mark(_NET_READY)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.lockf(fd, fcntl.LOCK_UN, 6064, _NET_READY)
+
+
+def _network(fd):
+    if not _state(fd, _NET_READY, (True,)):
+        return
+    count = _state(fd, _NET_READY + 1, range(5))
+    if count is None:
+        return
+    names = []
+    for i in range(count + 1):
+        start = _NET_READY + 64 + i * 1200
+        size = _state(fd, start, range(32))
+        if not size:
+            return
+        letters = [
+            _state(fd, start + 32 + j * len(_NET_LABELS), _NET_LABELS)
+            for j in range(size)
+        ]
+        if None in letters:
+            return
+        names.append("".join(letters))
+    preview = bool(_state(fd, _NET_READY + 6, (True,)))
+    if _state(fd, _NET_READY, (True,)):
+        return dict(
+            profile=names[0],
+            services=names[1:],
+            preview=preview,
+            worker_policy="private_loopback",
+            host_enforcement="not_tested",
+        )
+
+
 def save_reporter():
     # The pool thread has a different context. Its lifetime is bounded by
     # autosaving(), which joins the writer before this fd can be closed.
@@ -956,6 +1041,8 @@ def live_progress(home, name):
         result = {}
         if label := _state(fd, 0, _PHASES):
             result["phase"] = label
+        if network := _network(fd):
+            result["network"] = network
         if save := _state(fd, _SAVE_OFFSET, _SAVES):
             result["autosave"] = save
             if save.endswith("skipped"):

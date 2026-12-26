@@ -18,6 +18,12 @@ Keep package resolution, language-specific setup, tool installation and registry
 
 Before wider use, run a synthetic session across an attestation renewal, a temporary provider outage and an interruption. Verify that unverified replies stay blocked and the last completed work survives. Check that a new developer can start, export, resume and delete a project using the guide alone.
 
+## 4.32 RC2 · Offline checks passed, live qualification pending
+
+On 2026-12-26 the macOS arm64 offline gate passed 18 checks including 849 unit tests on runtime `6c367bbdc329`. An earlier combined Mac development pilot completed all 17 steps, including service separation and pilot deletion. Its forced stop reported a busy guest mount. The runtime above changes emergency shutdown ordering and the pilot now rejects that warning. Repeat the service test and the [full release gate](docs/RELEASE.md) on the updated installation before promotion.
+
+The Linux x86_64 service base passed its engine check. The first development gate exited before the package and service pilot. Repeat the [Linux gate](docs/RELEASE.md#linux-development-gate) and keep its verdict separate from nested Ubuntu arm64 results.
+
 ## 4.33 · Python maintainability
 
 Keep the public CLI, stored workspaces and isolation policy compatible with RC1. Make each change small enough to review and qualify independently. Use the tagged RC1 behavior as the reference.
@@ -45,9 +51,10 @@ Today, [Cell loads pinned workers](docs/MANAGEMENT.md#reuse-a-local-build) from 
 
 Preserve the [existing network boundary](docs/NETWORK.md). The worker can use its own loopback. It has no direct Internet, external DNS, LAN, host or cross-project access. The controller uses a separate model relay. A hosted model can receive content read by tools, including during incognito sessions.
 
-- In 4.33, make `cell inspect` distinguish configured policy from observed enforcement. Report the inference route and the scope of the last network check without recording payloads. Repeat enforcement tests for cold starts, standby handoffs and worker upgrades.
+- RC2 shows live network selections and distinguishes guest startup checks from independent host enforcement tests. Repeat enforcement tests for cold starts, standby handoffs and worker upgrades.
 - Keep image pulls on the operator side. An image, repository or agent cannot request wider access. A failed inference check must never enable a different provider or relax isolation.
 - The [development pilot](docs/DEVELOPMENT.md) adds optional private Redis and PostgreSQL, one operator-specified HTTPS download, editable snapshots, background jobs and additive OCI layers. Qualify these on macOS and Linux, including forced cleanup, before enabling services in a base. General Internet access, host port publishing, deep packet inspection and package proxies remain out of scope.
+- The [RC2 development gate](docs/RELEASE.md) covers browser disconnects, cross-origin denial, preview teardown, offline packages, service interruption and next-session separation. Keep the native Linux report separate. Test credential rotation with an approved integration before using a real private resource.
 
 ## Independent validation tracks
 

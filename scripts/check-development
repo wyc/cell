@@ -15,13 +15,34 @@ import time
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--services", action="store_true", help="also check both preinstalled services"
+        "--packages",
+        nargs="?",
+        const="both",
+        choices=("npm", "cargo", "both"),
+        help="install a pinned npm package or build a Rust library in fresh offline workers (Cargo requires Purple)",
+    )
+    parser.add_argument(
+        "--network",
+        action="store_true",
+        help="check offline replay, a simulated outage and a local text preview",
+    )
+    parser.add_argument(
+        "--services",
+        action="store_true",
+        help="prepare the example OCI images and check two offline launches",
     )
     parser.add_argument(
         "--report", type=Path, help="write a new status-only JSON report"
     )
     args = parser.parse_args()
-    report = {"schema": 1, "services": args.services, "checks": [], "passed": False}
+    report = {
+        "schema": 1,
+        "services": args.services,
+        "network": args.network,
+        "packages": args.packages,
+        "checks": [],
+        "passed": False,
+    }
     started = time.monotonic()
     stream = None
     if args.report:
@@ -41,6 +62,291 @@ def main():
                 stream.write("\n")
 
 
+def live_network(name):
+    raw = subprocess.check_output(
+        ["cell", "inspect", name, "--json"], stdin=subprocess.DEVNULL, timeout=10
+    )
+    state = json.loads(raw)
+    if state.get("cell") != name:
+        raise SystemExit("Wrong pilot status")
+    return state.get("network")
+
+
+def interrupt_services(name):
+    # Only the two prepared synthetic services, never an existing user cell.
+    with subprocess.Popen(
+        [
+            "cell",
+            "run",
+            name,
+            "--incognito",
+            "--service",
+            "redis",
+            "--service",
+            "postgres",
+            "--exec",
+            "sleep",
+            "180",
+        ],
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    ) as proc:
+        try:
+            end = time.monotonic() + 720
+            while proc.poll() is None and time.monotonic() < end:
+                network = live_network(name)
+                if network:
+                    if (
+                        sorted(network["services"]) != ["postgres", "redis"]
+                        or network["preview"]
+                        or network["guest_checks"] != "passed"
+                    ):
+                        raise SystemExit("Unconfirmed service readiness")
+                    subprocess.run(
+                        ["cell", "stop", name, "--force"],
+                        check=True,
+                        stdin=subprocess.DEVNULL,
+                        timeout=120,
+                    )
+                    _, errors = proc.communicate(timeout=60)
+                    if (
+                        proc.returncode == 0
+                        or b"target is busy" in errors
+                        or b"Workspace operation failed" in errors
+                        or b"Cleanup unconfirmed" in errors
+                    ):
+                        raise SystemExit("Forced service shutdown was not clean")
+                    if live_network(name) is not None:
+                        raise SystemExit("Service state survived forced stop")
+                    return
+                time.sleep(2)
+            raise SystemExit("Service worker did not become ready")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+
+
+def check_preview(name):
+    """Read the private session URL only in memory. Probe a synthetic guest app."""
+    import http.client
+    import pty
+    import select
+    import socket
+    import errno
+
+    code = """
+import http.client, os, socket, time
+assert os.environ['ORDERS_URL']=='http://127.0.0.1:18081'
+with socket.create_server(('127.0.0.1',18082)) as app:
+    app.settimeout(25)
+    for _ in range(2):
+        client=http.client.HTTPConnection('127.0.0.1',18081,timeout=3)
+        client.request("GET","/")
+        assert client.getresponse().status==503
+        client.close()
+        conn,_=app.accept()
+        with conn:
+            conn.settimeout(3)
+            with conn.makefile('rb') as stream:
+                assert stream.readline().startswith(b'GET / HTTP/')
+                while row:=stream.readline():
+                    if row==b'\\r\\n':
+                        break
+                    assert b'cookie:' not in row.lower()
+            conn.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 7\\r\\nSet-Cookie: example=x\\r\\n\\r\\nexample')
+    time.sleep(1)  # Keep the namespace alive until the second body is relayed.
+"""
+    master, slave = pty.openpty()
+    try:
+        with subprocess.Popen(
+            [
+                "cell",
+                "run",
+                name,
+                "--network",
+                "outage",
+                "--preview",
+                "18082",
+                "--exec",
+                "python3",
+                "-IB",
+                "-c",
+                code,
+            ],
+            stdin=subprocess.DEVNULL,
+            stderr=slave,
+        ) as proc:
+            try:
+                end = time.monotonic() + 180
+                output = b""
+                pattern = rb"http://127\.0\.0\.1:([0-9]+)/([a-zA-Z0-9_-]{43})"
+                while not (match := re.search(pattern, output)):
+                    if proc.poll() is not None or time.monotonic() > end:
+                        raise SystemExit("Local preview did not start")
+                    if select.select([master], [], [], 1)[0]:
+                        output = (output + os.read(master, 4096))[-8192:]
+                # A browser disconnect or rejected request must not reach the app.
+                time.sleep(1)
+                network = live_network(name)
+                if (
+                    not network
+                    or not network["preview"]
+                    or network["profile"] != "outage"
+                    or network["guest_checks"] != "passed"
+                ):
+                    raise SystemExit("Unconfirmed preview status")
+                address = ("127.0.0.1", int(match[1]))
+                with socket.create_connection(address, timeout=3) as client:
+                    client.sendall(b"GET /")
+                with socket.create_connection(address, timeout=3) as client:
+                    client.sendall(
+                        b"GET /"
+                        + match[2]
+                        + b" HTTP/1.1\r\nHost: 127.0.0.1:"
+                        + match[1]
+                        + b"\r\nOrigin: https://example.org\r\n\r\n"
+                    )
+                    if client.recv(1):
+                        raise SystemExit("Unexpected cross-origin response")
+                for _ in range(2):
+                    client = http.client.HTTPConnection(
+                        "127.0.0.1", int(match[1]), timeout=10
+                    )
+                    try:
+                        client.request(
+                            "GET",
+                            "/" + match[2].decode(),
+                            headers={"Cookie": "synthetic=true"},
+                        )
+                        reply = client.getresponse()
+                        if (
+                            reply.status != 200
+                            or reply.read(64) != b"example"
+                            or reply.getheader("Set-Cookie")
+                            or not reply.getheader("Content-Type", "").startswith(
+                                "text/plain"
+                            )
+                        ):
+                            raise SystemExit("Unexpected preview response")
+                    finally:
+                        client.close()
+                    time.sleep(1.1)
+                if proc.wait(timeout=90):
+                    raise SystemExit("Preview worker did not shut down cleanly")
+                with socket.socket() as probe:
+                    probe.settimeout(2)
+                    if (
+                        probe.connect_ex(address) != errno.ECONNREFUSED
+                        or live_network(name) is not None
+                    ):
+                        raise SystemExit("Preview teardown unconfirmed")
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def write_project(path, kind):
+    """Fixed, dependency-only input. Never resolve arbitrary package names."""
+    if kind == "npm":
+        spec = dict(
+            name="cell-check", version="1.0.0", dependencies={"is-number": "7.0.0"}
+        )
+        package = dict(
+            version="7.0.0",
+            resolved="https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz",
+            integrity="sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==",
+        )
+        (path / "package.json").write_text(json.dumps(spec))
+        (path / "package-lock.json").write_text(
+            json.dumps(
+                dict(
+                    lockfileVersion=3,
+                    packages={"": spec, "node_modules/is-number": package},
+                )
+            )
+        )
+        return
+    if kind != "cargo":
+        raise ValueError("Unknown package check")
+    (path / "Cargo.toml").write_text(
+        '[package]\nname="cell-check"\nversion="1.0.0"\nedition="2021"\n[dependencies]\nitoa="=1.0.15"\n'
+    )
+    (path / "Cargo.lock").write_text(
+        'version = 3\n[[package]]\nname = "cell-check"\nversion = "1.0.0"\ndependencies = ["itoa"]\n'
+        '[[package]]\nname = "itoa"\nversion = "1.0.15"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'checksum = "4a5f13b858c8d314ee3e8f639011f7ccefe71f97f96e50151fb991f267928e2c"\n'
+    )
+    (path / "src").mkdir()
+    # Purple ships rustc and standard libraries but no system C linker or
+    # startup objects. Compile the consumer and its dependency as native rlibs.
+    (path / "src/lib.rs").write_text(
+        "pub fn decimal(value: u32) -> String { itoa::Buffer::new().format(value).to_owned() }\n"
+    )
+
+
+PACKAGE_TESTS = {
+    "npm": """test "$npm_config_offline" = true
+npm ci --offline --ignore-scripts --no-fund --no-audit
+node -e 'const check = require("is-number"); if(!check(42) || check("bad")) process.exit(1)'
+""",
+    "cargo": """test "$CARGO_NET_OFFLINE" = true
+test ! -e "$CARGO_TARGET_DIR/debug/libcell_check.rlib"
+cargo build --frozen --lib
+test -s "$CARGO_TARGET_DIR/debug/libcell_check.rlib"
+""",
+}
+
+
+def packages(run, base, tmp, kind, checks):
+    # Only Purple includes Cargo. Keep the existing user's Purple untouched.
+    name = base
+    generation = None
+    path = Path(tmp) / kind
+    path.mkdir()
+    write_project(path, kind)
+    if kind == "cargo":
+        name = "pilot-rust-" + secrets.token_hex(5)
+        generation = create(run, name, "--image", "purple")
+    try:
+        print(f"Preparing a pinned public {kind} package…", flush=True)
+        run("workspace", "prepare", name, str(path))
+        checks.append(kind + "_prepared")
+        # Two fresh workers. Neither reuses the first worker's scratch.
+        for attempt in range(2):
+            run(
+                "run",
+                name,
+                "--network",
+                "replay",
+                "--incognito",
+                "-m",
+                str(path) + ":cow",
+                "--exec",
+                "bash",
+                "-ec",
+                "test ! -w /replay && test -r /replay/plan || exit 1\n"
+                + PACKAGE_TESTS[kind],
+            )
+            checks.append(kind + "_offline_" + str(attempt + 1))
+        result = "npm install and execution" if kind == "npm" else "Cargo library build"
+        print(f"PASS {result} in two fresh offline workers", flush=True)
+    finally:
+        if generation:
+            run("delete", name, "--confirm", generation)
+            checks.append("cargo_delete")
+
+
+def create(run, name, *extra):
+    result = run("new", name, "--days", "1", "--print-generation", *extra, capture=True)
+    generation = result.splitlines()[-1].decode("ascii")
+    if not re.fullmatch("[a-f0-9]{32}", generation):
+        raise SystemExit("Unconfirmed pilot generation. Inspect " + name)
+    return generation
+
+
 def pilot(args, checks):
     name = "pilot-dev-" + secrets.token_hex(5)
 
@@ -55,15 +361,41 @@ def pilot(args, checks):
 
     if b"DIR:cow" not in run("run", "--help", capture=True):
         raise SystemExit("Install this checkout first.")
-    result = run("new", name, "--days", "1", "--print-generation", capture=True)
-    generation = result.splitlines()[-1].decode("ascii")
-    if not re.fullmatch("[a-f0-9]{32}", generation):
-        raise SystemExit("Unconfirmed pilot generation. Inspect " + name)
+    generation = create(run, name)
     checks.append("create")
     try:
         with tempfile.TemporaryDirectory(dir=Path.home(), prefix="cell-dev-") as tmp:
             source = Path(tmp) / "source"
             source.mkdir()
+            if args.network:
+                # No external download, model, provider key or existing workspace.
+                lock = source / "package-lock.json"
+                lock.write_text('{"lockfileVersion":3,"packages":{"":{}}}')
+                run("workspace", "prepare", name, str(source))
+                run(
+                    "run",
+                    name,
+                    "--network",
+                    "replay",
+                    "--incognito",
+                    "-m",
+                    str(source) + ":cow",
+                    "--exec",
+                    "bash",
+                    "-ec",
+                    'test "$npm_config_offline" = true && test -r /replay/plan && test ! -w /replay',
+                )
+                lock.unlink()
+                checks.append("replay")
+                check_preview(name)
+                checks.extend(("fixture_and_preview", "network_lifecycle"))
+                print(
+                    "PASS offline replay, simulated HTTP outage and text preview",
+                    flush=True,
+                )
+            for kind in PACKAGE_TESTS:
+                if args.packages in ("both", kind):
+                    packages(run, name, tmp, kind, checks)
             original = source / "file.txt"
             original.write_text("original\n")
             command = ("run", name, "-m", str(source) + ":cow", "--exec", "bash", "-ec")
@@ -91,6 +423,10 @@ def pilot(args, checks):
                 flush=True,
             )
             if args.services:
+                for service in ("redis", "postgres"):
+                    run("image", "pull", service, "--for", name)
+                run("image", "ls", "--for", name)
+                checks.append("service_image_preparation")
                 check = """
 import os,socket
 assert os.environ["REDIS_URL"] == "redis://127.0.0.1:6379/0"
@@ -108,9 +444,32 @@ with socket.create_connection(('127.0.0.1',6379),timeout=4) as redis:
     if redis.recv(5, socket.MSG_WAITALL) != b'+OK\\r\\n':
         raise SystemExit('Redis write failed')
 with socket.create_connection(('127.0.0.1',5432),timeout=4) as db:
-    db.sendall(bytes.fromhex('0000000804d2162f'))
-    if db.recv(1) not in (b'S',b'N'):
-        raise SystemExit('Postgres unavailable')
+    # Minimal PostgreSQL simple-query exchange for the passwordless fixture.
+    # Creating the same table twice succeeds only with fresh storage.
+    def send(kind, payload):
+        db.sendall(kind + (len(payload)+4).to_bytes(4,'big') + payload)
+    def ready():
+        rows=[]
+        for _ in range(128):
+            packet=reply.read(5)
+            size=int.from_bytes(packet[1:],'big')-4
+            if len(packet)!=5 or not 0<=size<=65536:
+                raise SystemExit('PostgreSQL invalid response')
+            data=reply.read(size)
+            if len(data)!=size or packet[:1]==b'E':
+                raise SystemExit('PostgreSQL failed or reused data')
+            if packet[:1]==b'D':
+                rows.append(data)
+            if packet[:1]==b'Z':
+                return rows
+        raise SystemExit('PostgreSQL did not become ready')
+    with db.makefile('rb') as reply:
+        send(b'',(196608).to_bytes(4,'big')+b'user\\0postgres\\0database\\0postgres\\0\\0')
+        ready()
+        send(b'Q',b'CREATE TABLE cell_pilot (n integer); INSERT INTO cell_pilot VALUES (42); SELECT n FROM cell_pilot;\\0')
+        if ready()!=[bytes.fromhex('0001000000023432')]:
+            raise SystemExit('PostgreSQL query failed')
+        send(b'X',b'')
 """
                 for leader, follower in (("redis", "postgres"), ("postgres", "redis")):
                     run(
@@ -127,6 +486,8 @@ with socket.create_connection(('127.0.0.1',5432),timeout=4) as db:
                         "-c",
                         check,
                     )
+                interrupt_services(name)
+                checks.append("service_interrupt")
                 run(
                     "run",
                     name,

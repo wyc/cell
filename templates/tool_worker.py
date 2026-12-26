@@ -242,6 +242,10 @@ def main():
     ):
         raise RuntimeError("invalid tool environment")
     check_network()
+    if os.path.isfile("/replay/plan"):
+        import runpy
+
+        runpy.run_path("/run/replay.py")["worker"]()
     if sys.argv[1:2] in (["shell"], ["exec"]):
         end = 3 + int(sys.argv[2])
         check_mounts(sys.argv[3:end])

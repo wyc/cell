@@ -31,7 +31,7 @@ SMOKES = (
 ).split()
 SHELL = (
     "setup-host.sh templates/provision.sh templates/cell-check templates/cell-verify "
-    "scripts/check-pilots.sh scripts/test-linux-vm scripts/linux-lab scripts/linux-deps.sh scripts/install-linux scripts/install-linux-node scripts/check-linux"
+    "scripts/check-pilots.sh scripts/test-linux-vm scripts/linux-lab scripts/linux-development scripts/linux-deps.sh scripts/install-linux scripts/install-linux-node scripts/check-linux"
 ).split()
 
 
@@ -72,6 +72,23 @@ def run(*cmd, expect=None, timeout=300, failure="command_failed"):
             raise CheckFailed("permission_denied")
         if cmd == PROBE:
             raise CheckFailed(inference_failure(proc.stdout))
+        if cmd == ("cell", "test", "vm"):
+            for marker, reason in (
+                (b"PASS forced interruption.", "linux_vm_cleanup_failed"),
+                (
+                    b"Checking private storage after forced interruption",
+                    "linux_vm_interrupt_failed",
+                ),
+                (
+                    b"Checking private storage after normal exit",
+                    "linux_vm_privacy_failed",
+                ),
+                (b"Starting the isolated VM", "linux_vm_network_failed"),
+                (b"Testing ", "linux_vm_clone_failed"),
+            ):
+                if marker in proc.stdout:
+                    raise CheckFailed(reason)
+            raise CheckFailed("linux_vm_preflight_failed")
         if cmd[:3] == ("cell", "image", "prepare"):
             for message, reason in (
                 (
@@ -594,6 +611,101 @@ class Qualification:
                 )
             self.check(image + ".cleanup", lambda: cleanup(name))
 
+    def development(self, *, linux=False):
+        packages = "npm" if linux else "both"
+        required = [
+            "create",
+            "replay",
+            "fixture_and_preview",
+            "network_lifecycle",
+            "npm_prepared",
+            "npm_offline_1",
+            "npm_offline_2",
+        ]
+        if not linux:
+            required += [
+                "cargo_prepared",
+                "cargo_offline_1",
+                "cargo_offline_2",
+                "cargo_delete",
+            ]
+        required += [
+            "project_resume_and_patch",
+            "service_image_preparation",
+            "service_interrupt",
+            "services_and_separation",
+            "stopped",
+            "delete",
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "result.json"
+            try:
+                run(
+                    PY,
+                    "-IB",
+                    "scripts/check-development",
+                    "--network",
+                    "--packages",
+                    packages,
+                    "--services",
+                    "--report",
+                    str(path),
+                    timeout=5400,
+                    failure="development_pilot_failed",
+                )
+            except CheckFailed as exc:
+                if str(exc) == "development_pilot_failed" and path.is_file():
+                    partial = json.loads(path.read_bytes())
+                    completed = (
+                        partial.get("checks") if isinstance(partial, dict) else None
+                    )
+                    if isinstance(completed, list):
+                        for step in required:
+                            if step not in completed:
+                                raise CheckFailed(
+                                    "development_" + step + "_failed"
+                                ) from None
+                raise
+            report = json.loads(path.read_bytes())
+            if (
+                not isinstance(report, dict)
+                or report.get("schema") != 1
+                or report.get("passed") is not True
+                or report.get("network") is not True
+                or report.get("services") is not True
+                or report.get("packages") != packages
+                or report.get("checks") != required
+            ):
+                raise CheckFailed("incomplete_development_pilot")
+            return dict(verified=required)
+
+    def linux_development(self):
+        if sys.platform != "linux" or platform.machine() not in ("x86_64", "aarch64"):
+            raise CheckFailed("requires_linux_kvm_host")
+        self.source = identity(PY, "-IB", "bin/cell")
+        self.installed()
+        run("cell", "system", "doctor", timeout=120, failure="linux_doctor_failed")
+        print(
+            "Checking KVM networking, privacy and interruption…",
+            file=sys.stderr,
+            flush=True,
+        )
+        run(
+            "cell",
+            "test",
+            "vm",
+            timeout=2400,
+            expect=b"PASS Linux VM checks. Disposable clone removed.",
+        )
+        print(
+            "Checking offline packages, preview and services…",
+            file=sys.stderr,
+            flush=True,
+        )
+        result = self.development(linux=True)
+        self.installed()
+        return result
+
     def passed(self):
         return bool(self.checks) and all(
             r["status"] == "passed" for r in self.checks.values()
@@ -607,6 +719,9 @@ class Qualification:
         run(*PROBE, expect=b"PASS two verified NEAR turns", timeout=600)
 
     def execute(self, args):
+        if getattr(args, "linux_development", False):
+            self.check("linux.development", self.linux_development)
+            return self.report(linux=True)
         self.offline()
         if not args.vm:
             for label in ("installed", "vm"):
@@ -627,6 +742,9 @@ class Qualification:
                         file=sys.stderr,
                     )
                 self.pilots(args.samples)
+                if getattr(args, "development", False) and self.passed():
+                    self.check("development", self.development)
+                    self.check("post_development_install", self.installed)
                 self.checks["vm"] = dict(status="passed" if self.passed() else "failed")
         else:
             self.checks["vm"] = dict(
@@ -640,14 +758,18 @@ class Qualification:
             self.check("inference", self.inference, enabled=args.inference)
         if args.inference and self.checks["inference"]["status"] == "passed":
             self.check("post_inference_install", self.installed)
+        return self.report()
+
+    def report(self, *, linux=False):
         return dict(
             schema=1,
+            scope="linux-development" if linux else "macos-release",
             version=(self.source or {}).get("version"),
             runtime_sha256=(self.source or {}).get("runtime_sha256"),
             platform=sys.platform,
             arch=platform.machine(),
             finished=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            qualified=self.passed(),
+            qualified=not linux and "development" in self.checks and self.passed(),
             checks=self.checks,
         )
 
@@ -665,6 +787,16 @@ def main(argv=None):
         help="also send two billable synthetic turns through Acme",
     )
     parser.add_argument(
+        "--development",
+        action="store_true",
+        help="also download pinned packages and service images, then test offline work (required for RC2)",
+    )
+    parser.add_argument(
+        "--linux-development",
+        action="store_true",
+        help="only run Linux KVM, npm, preview and service checks on an installed service base",
+    )
+    parser.add_argument(
         "--samples",
         type=int,
         default=3,
@@ -674,6 +806,10 @@ def main(argv=None):
         "--report", type=Path, help="also write a new private JSON file"
     )
     args = parser.parse_args(argv)
+    if args.linux_development and (args.vm or args.development or args.inference):
+        parser.error("--linux-development runs separately from macOS qualification")
+    if args.development and not args.vm:
+        parser.error("--development requires --vm")
     if args.inference and not args.vm:
         parser.error("--inference requires --vm")
     if not 3 <= args.samples <= 30:
@@ -697,8 +833,14 @@ def main(argv=None):
         verdict = "Failed"
     elif bad:
         verdict = "Incomplete. Required checks could not run."
+    elif args.linux_development:
+        verdict = "Linux development pilot passed. This is a separate platform check."
     elif report["qualified"]:
         verdict = "Qualified"
+    elif args.vm and args.inference and not args.development:
+        verdict = (
+            "Requested checks passed. Full qualification also needs --development."
+        )
     else:
         verdict = "Requested checks passed. Live evidence incomplete."
     print(verdict, file=sys.stderr)

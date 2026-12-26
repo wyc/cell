@@ -296,16 +296,22 @@ def selected_keys(api, service, folder, args, argv, old, normal):
 
 def prepare(api, service, launcher, args, argv):
     # Directory launches re-enter this path once, after bundling. Incognito
-    # never opens a saved workspace, even if one has a vault binding.
+    # only unlocks the default image cache when explicitly selecting services.
     create = args.cmd == "new" and not args.dry_run
     migrate = args.cmd == "keys" and args.action == "migrate"
     normal = (
         args.cmd in ("open", "run", "shell", "exec")
-        and args.policy.mode != "incognito"
+        and (
+            args.policy.mode != "incognito"
+            or getattr(args, "services", None)
+            or getattr(args, "needs_snapshot", False)
+        )
         and not getattr(args, "check_credential", False)
     )
     if not (
         normal
+        or args.cmd == "prepare-deps"
+        or (args.cmd == "images" and getattr(args, "name", None))
         or (args.cmd in ("config", "resize") and getattr(args, "workspace", None))
         or create
         or migrate

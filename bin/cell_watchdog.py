@@ -44,11 +44,17 @@ def end_lease():
         _active.leased = False
 
 
+def discarding():
+    return _active is not None and _active.discard
+
+
 def emergency():
     """Only signal our own registered launch. Let terminal cleanup run first."""
     owner = _active
     if owner is None or owner.closing.is_set() or owner.process.poll() is not None:
         return
+    # Publish before SIGTERM can unwind the worker context on the main thread.
+    owner.discard = True
     os.kill(os.getpid(), signal.SIGTERM)
     if not owner.closing.wait(5) and _active is owner and owner.process.poll() is None:
         os.kill(os.getpid(), signal.SIGKILL)
@@ -59,7 +65,7 @@ class Guard:
         self.channel = channel
         self.process = process
         self.closing = threading.Event()
-        self.leased = self.handoff = False
+        self.leased = self.handoff = self.discard = False
 
     def command(self, code):
         if self.channel is None:

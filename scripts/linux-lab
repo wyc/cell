@@ -72,10 +72,20 @@ boot_report() {
 trap boot_report EXIT
 echo 'Preparing the nested Ubuntu guest…'
 if [[ ${1:-standard} == development ]]; then
-  sudo apt-get install -y -qq --no-install-recommends git
+  sudo apt-get install -y -qq --no-install-recommends git golang-go
+  # Only the temporary operator needs a registry client. Keep Go checksum
+  # verification on and disallow direct VCS fallback.
+  export PATH="$HOME/go/bin:$PATH"
+  GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org go install oras.land/oras/cmd/oras@v1.3.0
+  /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_oci_cache.py
   /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_development.py
   cell image build --services
   ./scripts/check-development --services
+elif [[ ${1:-standard} == network ]]; then
+  sudo apt-get install -y -qq --no-install-recommends git
+  /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_replay.py -k authenticated
+  cell image build
+  ./scripts/check-development --network --packages npm
 else
   cell image build
 fi

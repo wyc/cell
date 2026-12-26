@@ -26,7 +26,7 @@ class QualificationTests(unittest.TestCase):
         self.ns = self.q.execute.__globals__
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.enterContext(patch.object(sys, "platform", "darwin"))
-        self.args = argparse.Namespace(vm=False, inference=False, samples=3)
+        self.args = argparse.Namespace(vm=False, inference=False, development=False, samples=3)
         self.stamp = {"version": "4.32.0-rc.1", "runtime_sha256": "a" * 64}
 
     def simulate_offline(self):
@@ -181,7 +181,8 @@ class QualificationTests(unittest.TestCase):
                     patch.object(sys.stderr, "isatty", return_value=tty),
                 ):
                     report = self.q.execute(self.args)
-                self.assertEqual(report["qualified"], allowed)
+                self.assertFalse(report["qualified"])  # Development checks omitted
+                self.assertEqual(report["checks"]["inference"]["status"]=="passed", allowed)
                 self.assertEqual(report["checks"]["vm"]["status"], "passed")
                 self.assertEqual(
                     [c.args for c in run.call_args_list],
@@ -360,8 +361,114 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(report["checks"]["inference"]["status"], "unverified")
         self.assertFalse(report["qualified"])
 
+    def test_development_requires_complete_status_only_report(self):
+        pilot = runpy.run_path(str(ROOT / "scripts/check-development"))
+        for linux in (False, True):
+            for complete in (False, True):
+
+                def simulate(*cmd, **options):
+                    def command(argv, **kwargs):
+                        result = b""
+                        if argv[1:3] == ["run", "--help"]:
+                            result = b"DIR:cow"
+                        elif argv[1] == "new":
+                            result = b"a" * 32
+                        elif argv[1] == "export":
+                            Path(argv[4]).write_bytes(b"+edited\n")
+                        elif argv[1] == "inspect":
+                            result = json.dumps(
+                                dict(cell=argv[2], vm="Stopped")
+                            ).encode()
+                        return subprocess.CompletedProcess(argv, 0, result)
+
+                    with (
+                        patch.object(sys, "argv", list(cmd[2:])),
+                        patch.object(Path, "home", return_value=Path(cmd[-1]).parent),
+                        patch.dict(
+                            pilot["main"].__globals__,
+                            check_preview=Mock(),
+                            interrupt_services=Mock(),
+                        ),
+                        patch("subprocess.run", side_effect=command),
+                        contextlib.redirect_stdout(io.StringIO()),
+                    ):
+                        pilot["main"]()
+                    if not complete:
+                        path = Path(cmd[-1])
+                        report = json.loads(path.read_text())
+                        report["checks"].remove("service_interrupt")
+                        path.write_text(json.dumps(report))
+
+                with patch.dict(self.ns, run=simulate):
+                    if complete:
+                        verified = self.q.development(linux=linux)["verified"]
+                        self.assertEqual("cargo_offline_2" in verified, not linux)
+                        self.assertEqual(verified[-1], "delete")
+                    else:
+                        with self.assertRaisesRegex(
+                            self.ns["CheckFailed"], "incomplete_development_pilot"
+                        ):
+                            self.q.development(linux=linux)
+
+    def test_development_failure_blocks_billing(self):
+        self.args.vm = self.args.inference = self.args.development = True
+        with (
+            patch.object(self.q, "offline", self.simulate_offline),
+            patch.object(self.q, "pilots"),
+            patch.dict(
+                self.ns,
+                identity=lambda *args: self.stamp,
+                acme_ready=Mock(),
+                run=Mock(side_effect=TimeoutError("secret")),
+            ),
+            patch.object(self.q, "inference") as bill,
+        ):
+            report = self.q.execute(self.args)
+        bill.assert_not_called()
+        self.assertEqual(report["checks"]["development"]["reason"], "timeout")
+        self.assertNotIn("secret", json.dumps(report))
+        self.assertFalse(report["qualified"])
+
+    def test_linux_vm_failure_has_a_redacted_stage(self):
+        proc = subprocess.CompletedProcess(
+            [],
+            1,
+            b"Starting the isolated VM\nChecking private storage after normal exit\nprivate data",
+        )
+        with patch("subprocess.run", return_value=proc):
+            self.assertFalse(
+                self.q.check(
+                    "linux.development", lambda: self.ns["run"]("cell", "test", "vm")
+                )
+            )
+        self.assertEqual(
+            self.q.checks["linux.development"]["reason"], "linux_vm_privacy_failed"
+        )
+        self.assertNotIn("private data", json.dumps(self.q.checks))
+
+    def test_linux_scope_and_no_inference(self):
+        self.args.linux_development = True
+        commands = Mock()
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch("platform.machine", return_value="x86_64"),
+            patch.dict(self.ns, identity=lambda *args: self.stamp, run=commands),
+            patch.object(
+                self.q, "development", return_value={"verified": ["delete"]}
+            ) as dev,
+        ):
+            report = self.q.execute(self.args)
+        dev.assert_called_once_with(linux=True)
+        self.assertFalse(report["qualified"])
+        self.assertEqual(report["scope"], "linux-development")
+        self.assertEqual(report["checks"]["linux.development"]["status"], "passed")
+        self.assertNotIn("inference", str(commands.call_args_list))
+
     def test_full_matrix_with_synthetic_commands(self):
-        self.args.vm = self.args.inference = True
+        self.args.vm = self.args.inference = self.args.development = True
+        self.enterContext(
+            patch.object(self.q, "development", return_value={"verified": ["delete"]})
+        )
         parse = runpy.run_path(str(ROOT / "bin/cell"))["parse"]
 
         def command(*args, **kwargs):

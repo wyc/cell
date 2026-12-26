@@ -7,6 +7,7 @@ import runpy
 import subprocess
 import time
 import threading
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock, AsyncMock
@@ -267,6 +268,24 @@ class Renewal(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.g.renewal_task.cancelled())
 
     async def test_day_of_renewals_throttles_and_provider_interruptions(self):
+        # Model the host boundary separately from the gateway. Only completed
+        # turns produce work and synthetic trace responses. Reopen the actual
+        # encrypted workspace after losing all live launcher state.
+        app = runpy.run_path(str(ROOT / "bin/cell"))
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root, keys = home / "purple", home / "keys"
+        root.mkdir()
+        keys.mkdir()
+        (keys / "purple.trace.key").write_bytes(b"k" * 32)
+        sid, cid = self.state["run_id"], "b" * 32
+
+        def reopen(create=False):
+            return app["Workspace"](root, keys, "c" * 32, "default", create=create)
+
+        w = reopen(create=True)
+        w.begin_run(sid, cid)
+        events = []
+
         # Advance only the simulated wall and retry clocks. Keep the real
         # event loop, gateway admission, metering and renewal threads.
         start = self.now / 1000
@@ -303,8 +322,24 @@ class Renewal(unittest.IsolatedAsyncioTestCase):
             patch("asyncio.sleep", side_effect=advance),
         ):
             for i in range(42):
+                attempt = str(i + 1)
+                events.append(dict(attempt=attempt))
                 code = await self.send()
                 self.assertEqual(code, b"C" if (i + 1) % 7 == 0 else b"J")
+                if code == b"J":
+                    answer = "saved turn " + attempt
+                    events.append(
+                        dict(
+                            attempt=attempt,
+                            request=dict(
+                                messages=[dict(role="user", content="turn " + attempt)]
+                            ),
+                            response=dict(choices=[dict(message=dict(content=answer))]),
+                        )
+                    )
+                    w.autosave(sid, "work", [("notes.txt", "file", answer.encode())])
+                else:
+                    events.append(dict(attempt=attempt, blocked=True))
                 await asyncio.wait_for(self.g.renewal_task, 2)
                 self.assertEqual(self.g.renewal, "ready")
             self.assertGreater(now[0] - start, 86400)
@@ -313,6 +348,25 @@ class Renewal(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(attempts), 45)
             self.assertNotIn("_renewed", self.state)
             self.g.finish()
+
+        # A 43rd turn starts, then the launcher disappears before a response.
+        events.append(dict(attempt="43"))
+        trace = b"\n".join(
+            json.dumps(dict(event, run_id=sid)).encode() for event in events
+        )
+        del w
+        app["recover_pending"](reopen(), trace)
+        restored = reopen()
+        self.assertIsNone(restored.pending())
+        self.assertEqual(restored.files(), {"notes.txt": b"saved turn 41"})
+        self.assertEqual(
+            json.loads(restored.history(cid))[-1], ["assistant", "saved turn 41"]
+        )
+        self.assertNotIn(b"turn 42", restored.history(cid))
+        self.assertNotIn(b"turn 43", restored.history(cid))
+        before = restored._index()
+        app["recover_pending"](restored,trace)
+        self.assertEqual(reopen()._index(),before)
 
     async def test_unapproved_is_distinct_on_both_transports(self):
         for error in (

@@ -1,6 +1,59 @@
 {
   "services": {
-    "redis": {"image": "redis:7.4@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669"},
-    "postgres": {"image": "postgres:16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27caa"}
+    "redis": {
+      "image": "docker.io/library/redis:7.4@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669",
+      "user": "999:999",
+      "ports": [
+        6379
+      ],
+      "tmpfs": {
+        "/data": 384
+      },
+      "args": [
+        "redis-server",
+        "--bind",
+        "127.0.0.1",
+        "--save",
+        "",
+        "--appendonly",
+        "no"
+      ],
+      "worker": {
+        "REDIS_URL": "redis://127.0.0.1:6379/0"
+      },
+      "probe": [
+        "redis-cli",
+        "ping"
+      ]
+    },
+    "postgres": {
+      "image": "docker.io/library/postgres:16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27caa",
+      "user": "999:999",
+      "ports": [
+        5432
+      ],
+      "tmpfs": {
+        "/var/lib/postgresql/data": 384,
+        "/var/run/postgresql": 4
+      },
+      "env": {
+        "POSTGRES_HOST_AUTH_METHOD": "trust"
+      },
+      "args": [
+        "postgres",
+        "-c",
+        "listen_addresses=127.0.0.1"
+      ],
+      "worker": {
+        "DATABASE_URL": "postgresql://postgres@127.0.0.1:5432/postgres"
+      },
+      "probe": [
+        "pg_isready",
+        "-h",
+        "127.0.0.1",
+        "-U",
+        "postgres"
+      ]
+    }
   }
 }

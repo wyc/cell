@@ -240,7 +240,7 @@ class Fetch:
             )
         self.path = parsed.path or "/"
 
-    def read(self):
+    def read(self, *, bearer=None):
         import http.client
         import ipaddress
         import socket
@@ -269,7 +269,11 @@ class Fetch:
             client.request(
                 "GET",
                 self.path,
-                headers={"Connection": "close", "Accept-Encoding": "identity"},
+                headers={
+                    "Connection": "close",
+                    "Accept-Encoding": "identity",
+                    **({"Authorization": b"Bearer " + bearer} if bearer else {}),
+                },
             )
             with client.getresponse() as response:
                 if (
@@ -338,6 +342,10 @@ def directory_session(user, launcher, args):
         cmd.extend(["--template", args.template])
     if getattr(args, "budget", None) is not None:
         cmd.extend(["--budget", args.budget])
+    if getattr(args, "network", None):
+        cmd.extend(["--network", args.network])
+    if getattr(args, "preview", None) is not None:
+        cmd.extend(["--preview", str(args.preview)])
     for name in getattr(args, "services", None) or ():
         cmd.extend(["--service", name])
     for mount in mounts:

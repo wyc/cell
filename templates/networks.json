@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "isolated": {},
+    "replay": {"dependencies": true},
+    "outage": {
+      "fixtures": {
+        "orders": {"port": 18081, "status": 503, "delay_ms": 250, "body": "{\"error\":\"temporarily unavailable\"}"}
+      }
+    }
+  }
+}

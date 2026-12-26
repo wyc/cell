@@ -488,6 +488,10 @@ def worker_handoff(service, args, workspace):
         argv.append("--incognito")
     elif args.workspace:
         argv.extend(["-w", args.workspace])
+    if getattr(args, "network", None):
+        argv.extend(["--network", args.network])
+    if getattr(args, "preview", None) is not None:
+        argv.extend(["--preview", str(args.preview)])
     for name in getattr(args, "services", None) or ():
         argv.extend(["--service", name])
     for mount in args.mounts or ():
@@ -587,7 +591,11 @@ def main():
         except (ValueError, OSError) as exc:
             raise SystemExit(f"cell: cannot load recipe. {ascii(str(exc))}") from None
         args = cli["parse_cli"](argv.copy())
-    if args.cmd == "images" and args.action in ("load", "pull"):
+    if (
+        args.cmd == "images"
+        and args.action in ("load", "pull")
+        and not getattr(args, "name", None)
+    ):
         wb = cli["cell_workbench"]
         try:
             if args.action == "pull":
@@ -706,6 +714,25 @@ def main():
         raise SystemExit(
             f"Cell workspace key setup failed. {ascii(str(exc))}"
         ) from None
+    if args.cmd == "prepare-deps":
+        check_recording()
+        try:
+            return cli["cell_replay"].operator(
+                service, cli["TEMPLATES"], args, workspace
+            )
+        except (ValueError, OSError, EOFError, getpass.GetPassWarning) as exc:
+            raise SystemExit(
+                f"cell: network preparation failed. {ascii(str(exc))}"
+            ) from None
+    if args.cmd == "images" and args.action == "pull" and args.name:
+        try:
+            return cli["cell_oci_cache"].operator(
+                service, cli["TEMPLATES"], args, argv, workspace
+            )
+        except (ValueError, OSError, TimeoutError) as exc:
+            raise SystemExit(
+                f"cell: service image preparation failed. {ascii(str(exc))}"
+            ) from None
     if args.cmd == "deliveries":
         import cell_output
 

@@ -291,6 +291,21 @@ class DashboardTests(unittest.TestCase):
             )
 
         with inspect.progress(home, "alpha"):
+            with inspect.active_network(
+                "qa-1", ["db", "cache", "other", "a" * 31], True
+            ):
+                network = read()["network"]
+                self.assertEqual(network["profile"], "qa-1")
+                self.assertEqual(
+                    network["services"], ["db", "cache", "other", "a" * 31]
+                )
+                self.assertTrue(network["preview"])
+                self.assertEqual(network["host_enforcement"], "not_tested")
+                self.assertEqual((home / "logs/locks/alpha.phase").stat().st_size, 0)
+            self.assertNotIn("network", read())
+            with inspect.active_network("isolated", [], False):
+                self.assertEqual(read()["network"]["services"], [])
+                self.assertFalse(read()["network"]["preview"])
             inspect.checked_guest("4.32.0-rc.1")
             self.assertEqual(read()["guest_version"], "4.32.0-rc.1")
         with inspect.progress(home, "alpha"):

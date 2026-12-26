@@ -267,6 +267,43 @@ class Lifecycle(unittest.TestCase):
                 recover(self.home / "cells/one", False, "321:456")
         stop.assert_not_called()
 
+    def test_force_shutdown_does_not_unmount_beneath_live_worker(self):
+        finish = self.p["finish_guest"]
+        watchdog = self.p["cell_watchdog"]
+        owner = watchdog.Guard(process=Mock())
+        owner.process.poll.return_value = None
+        owner.leased = True
+        root = self.home / "cells/one"
+        with (
+            patch.object(watchdog, "_active", owner),
+            patch.object(owner, "command") as command,
+            patch.object(owner.closing, "wait", return_value=True),
+            patch.object(
+                watchdog.os,
+                "kill",
+                side_effect=lambda *_: self.assertTrue(watchdog.discarding()),
+            ),
+            patch.dict(finish.__globals__, guest=Mock()) as ns,
+            patch.object(self.p["life"], "begin"),
+            patch.object(self.p["life"], "remaining", side_effect=lambda n: n),
+        ):
+            watchdog.emergency()
+            finish(root, True, services=True)
+            command.assert_called_once_with(b"E")
+            ns["guest"].assert_not_called()
+            self.assertFalse(owner.leased)
+            # A subsequent launch must still run ordinary guest cleanup.
+            with patch.object(watchdog, "_active", watchdog.Guard()):
+                finish(root, True, services=True)
+                ns["guest"].assert_called_once_with(
+                    "one",
+                    "sudo",
+                    self.p["RUNNER"],
+                    "cleanup",
+                    no_start=True,
+                    timeout=20,
+                )
+
     def test_teardown_checks_both_vms_in_one_inventory(self):
         root = self.home / "cells/one"
         status = self.p["cleanup_status"]

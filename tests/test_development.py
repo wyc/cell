@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 cli = runpy.run_path(str(ROOT / "bin/cell"))
@@ -203,8 +203,11 @@ class Development(unittest.TestCase):
                 with tarfile.open(
                     fileobj=io.BytesIO(archive(services=enabled))
                 ) as files:
-                    pins = services["pins"](files.extractfile("services.json").read())
-                self.assertEqual(set(pins), {"redis", "postgres"} if enabled else set())
+                    self.assertNotIn("services.json", files.getnames())
+                    self.assertEqual("enable-services" in files.getnames(), enabled)
+                    self.assertNotIn(
+                        b"docker pull", files.extractfile("provision.sh").read()
+                    )
         ready = cli["ready_base"]
         with patch.dict(
             ready.__wrapped__.__globals__,
@@ -220,6 +223,7 @@ class Development(unittest.TestCase):
         for status in (78, 80, 93, 255):
             with (
                 patch.dict(stage.__globals__, TEMPLATES=ROOT / "templates"),
+                patch("cell_oci_cache.transfer", return_value=contextlib.nullcontext()),
                 patch.dict(
                     stage.__globals__,
                     guest=unittest.mock.Mock(
@@ -230,7 +234,7 @@ class Development(unittest.TestCase):
                 expected = {
                     78: "--refresh --services",
                     80: "private container engine",
-                    93: "timed out while creating PostgreSQL",
+                    93: "timed out while creating a service",
                 }
                 error = (
                     self.assertRaisesRegex(cli["StartupError"], expected[status])
@@ -238,7 +242,7 @@ class Development(unittest.TestCase):
                     else self.assertRaises(subprocess.CalledProcessError)
                 )
                 with error:
-                    stage(self.work, SimpleNamespace(services=["redis"]))
+                    stage(self.work, (None, None, {"queue": {}}, None))
 
     def test_worker_network_join_is_required(self):
         (self.work / "service-net").write_text(json.dumps([22, 12, ["redis"]]))
@@ -251,7 +255,7 @@ class Development(unittest.TestCase):
                 spawn.__globals__,
                 service_runtime=lambda: {
                     "network": runtime,
-                    "selected": lambda work: ["redis"],
+                    "worker_env": lambda work: {},
                 },
                 fresh_keyring=lambda: None,
                 restrictions=lambda mode: os.open(os.devnull, os.O_RDONLY),
@@ -286,23 +290,33 @@ class Development(unittest.TestCase):
                     raise subprocess.TimeoutExpired(
                         "private daemon details", kw["timeout"]
                     )
-            return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=0, stdout=b"sha256:" + b"e" * 64)
 
         with (
             patch.dict(
-                start.__globals__, PINS=pins, ENGINE=self.root / "engine", docker=docker
+                start.__globals__,
+                ENABLED=pins,
+                ENGINE=self.root / "engine",
+                docker=docker,
             ),
             patch("subprocess.run"),
             self.assertRaises(services["ServiceFailure"]) as error,
         ):
-            start(self.work, ["redis", "postgres"], approved)
+            header = dict(
+                services=approved, ids={n: "sha256:" + "e" * 64 for n in approved}
+            )
+            start(
+                self.work,
+                ["redis", "postgres"],
+                io.BytesIO(json.dumps(header).encode() + b"\n"),
+            )
         self.assertEqual(error.exception.status, 93)
         self.assertNotIn("private daemon details", str(error.exception))
         self.assertFalse((self.work / "service-net").exists())
         self.assertTrue((self.work / "engine").exists())
 
     def test_readiness_uses_one_exec_and_distinguishes_exit_from_delay(self):
-        wait = services["wait_database"]
+        wait = services["wait_ready"]
         for failure, status in (
             (subprocess.CalledProcessError(1, "docker"), 84),
             (subprocess.TimeoutExpired("docker", 120), 94),
@@ -313,7 +327,7 @@ class Development(unittest.TestCase):
                 self.assertRaises(services["ServiceFailure"]) as err,
                 services["stage"](84),
             ):
-                wait("postgres")
+                wait("postgres", ["pg_isready"])
             self.assertEqual(err.exception.status, status)
             docker.assert_called_once()
             self.assertEqual(
@@ -363,14 +377,14 @@ class Development(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][-2:], ["stop", services["UNIT"]])
 
     def test_service_policy(self):
-        raw = {"services": {"redis": {"image": "redis:7.4@sha256:" + "a" * 64}}}
+        raw = json.loads((ROOT / "templates/services.json").read_bytes())
         pins = services["pins"](json.dumps(raw))
-        first = services["run_args"]("redis", pins["redis"], None)
+        first = services["run_args"]("redis", "sha256:" + "a" * 64, None, pins["redis"])
         self.assertIn("--network=none", first)
         self.assertIn("--cap-drop=ALL", first)
         self.assertIn("--pull=never", first)
         self.assertIn("PrivateNetwork=yes", services["engine"]())
-        second = services["run_args"]("postgres", "test", "redis")
+        second = services["run_args"]("postgres", "test", "redis", pins["postgres"])
         self.assertIn("--network=container:cell-redis", second)
         for flag in (
             "ports",
@@ -392,17 +406,48 @@ class Development(unittest.TestCase):
                     )
                 )
         for bad in (
-            json.dumps(raw).replace("7.4", "7x4"),
+            json.dumps(raw).replace("7.4", "7/4"),
             '{"services":{"redis":{"image":"redis:latest"}}}',
             '{"services":{},"services":{}}',
         ):
             with self.assertRaises(ValueError):
                 services["pins"](bad)
         with (
-            self.assertRaisesRegex(ValueError, "unavailable"),
-            patch.dict(services["start"].__globals__, PINS=self.root / "missing"),
+            self.assertRaises(services["ServiceUnavailable"]),
+            patch.dict(services["start"].__globals__, ENABLED=self.root / "missing"),
         ):
-            services["start"](self.work, ["redis"], pins)
+            services["start_engine"](self.work)
+
+    def test_interrupt_pilot_requires_clean_forced_shutdown(self):
+        pilot = runpy.run_path(str(ROOT / "scripts/check-development"))
+        interrupt = pilot["interrupt_services"]
+        active = dict(
+            services=["redis", "postgres"], preview=False, guest_checks="passed"
+        )
+        for code, errors, ok in (
+            (1, b"", True),
+            (0, b"", False),
+            (1, b"umount: target is busy", False),
+            (1, b"Workspace operation failed", False),
+            (1, b"Cleanup unconfirmed", False),
+        ):
+            with (
+                self.subTest(code=code, errors=errors),
+                patch.dict(
+                    interrupt.__globals__, live_network=Mock(side_effect=[active, None])
+                ),
+                patch("subprocess.Popen") as spawn,
+                patch("subprocess.run") as stop,
+            ):
+                proc = spawn.return_value.__enter__.return_value
+                proc.poll.side_effect = [None, code]
+                proc.returncode = code
+                proc.communicate.return_value = (None, errors)
+                with contextlib.nullcontext() if ok else self.assertRaises(SystemExit):
+                    interrupt("synthetic")
+                self.assertEqual(
+                    stop.call_args.args[0], ["cell", "stop", "synthetic", "--force"]
+                )
 
     def test_development_verdict_and_cleanup(self):
         pilot = runpy.run_path(str(ROOT / "scripts/check-development"))
@@ -436,6 +481,9 @@ class Development(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, stdout=output)
 
             with (
+                patch.dict(
+                    pilot["main"].__globals__, interrupt_services=lambda name: None
+                ),
                 patch("sys.argv", ["pilot", "--services", "--report", str(report)]),
                 patch.object(Path, "home", return_value=self.root),
                 patch("subprocess.run", side_effect=command) as run,
@@ -594,7 +642,13 @@ class Development(unittest.TestCase):
             )
             response.status = 302
             with self.assertRaises(ValueError):
-                item.read()
+                item.read(bearer=b"synthetic")
+            request = client.return_value.request
+            self.assertEqual(
+                request.call_args.kwargs["headers"]["Authorization"],
+                b"Bearer synthetic",
+            )
+            self.assertEqual(request.call_count, 1)
             conn.assert_called_once_with(("93.184.216.34", 443), timeout=10)
             self.assertEqual(
                 tls.return_value.wrap_socket.call_args.kwargs["server_hostname"],
@@ -605,9 +659,10 @@ class Development(unittest.TestCase):
             response.getheader.return_value = "identity"
             response.read1.side_effect = [b"hello", b""]
             self.assertEqual(item.read(), b"hello")
+            self.assertNotIn("Authorization", request.call_args.kwargs["headers"])
 
     def test_agent_instructions_preserve_only_selected_services(self):
-        guest["service_instructions"](["redis"])
+        guest["service_instructions"](["REDIS_URL"])
         self.stage()
         notes = self.work / "AGENTS.md"
         text = notes.read_text()
@@ -619,7 +674,17 @@ class Development(unittest.TestCase):
     def test_worker_scope(self):
         (self.work / "project").mkdir()
         (self.work / "service-net").write_text(
-            json.dumps([22, 12, ["redis", "postgres"]])
+            json.dumps(
+                [
+                    22,
+                    12,
+                    ["redis", "postgres"],
+                    {
+                        "REDIS_URL": "redis://127.0.0.1:6379",
+                        "DATABASE_URL": "postgresql://127.0.0.1:5432",
+                    },
+                ]
+            )
         )
         cmd = guest["command"]
 
@@ -647,6 +712,10 @@ class Development(unittest.TestCase):
                     "demo",
                     "-m",
                     str(self.repo) + ":cow",
+                    "--network",
+                    "outage",
+                    "--preview",
+                    "3000",
                     "--service",
                     "redis",
                     *extra,
@@ -661,4 +730,6 @@ class Development(unittest.TestCase):
             service = parse(forwarded[forwarded.index(launcher) + 1 :])
             self.assertTrue(service.cow)
             self.assertEqual(service.services, ["redis"])
+            self.assertEqual(service.network, "outage")
+            self.assertEqual(service.preview, 3000)
             self.assertTrue(service.directory_stdin)

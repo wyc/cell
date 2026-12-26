@@ -2,6 +2,10 @@
 
 ## Cell 4.32.0-rc.2 · Unreleased
 
+- On a forced stop, end host renewal and dispose of the VM without asking the guest to unmount under a running worker. Normal exits still verify guest cleanup.
+- Require the development pilot in full macOS qualification and add a separate Linux KVM development check. Inspect the live profile, services, preview and startup checks with `cell inspect NAME`.
+- Pilot [network profiles](docs/NETWORK-PROFILES.md) with workspace-scoped Cargo and npm replay, pinned credentialed downloads, HTTP fixtures and a text-only local preview. macOS and nested Linux pilots passed the preview and outage checks and installed a pinned public npm package in two fresh offline workers each. Two fresh Purple VMs on macOS compiled a Rust library with a pinned crate offline. The authenticated HTTPS test used a synthetic token.
+- Prepare approved [OCI services](docs/DEPENDENCY-REPLAY.md) in the workspace and import their verified images into each disposable VM.
 - Keep supervised sessions running across the 24-hour boundary, including incognito, shell and command runs. Preserve the five-minute guest lease and rearm the independent backup timer on renewal.
 - Check timer reactivation in `cell test egress NAME` and clarify which cleanup action was unconfirmed.
 - Move detailed instructions into the [operator guide](docs/GUIDE.md). Start with a model-free example in the [README](README.md).

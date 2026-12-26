@@ -72,6 +72,9 @@ import cell_lifecycle as life
 import cell_assurance
 import cell_release
 import cell_workbench
+import cell_oci_cache
+import cell_replay
+import cell_preview
 import cell_seed
 import cell_resources
 import cell_warm
@@ -1504,7 +1507,45 @@ def status_rows():
     return rows
 
 
+def service_catalog():
+    require(
+        not os.getenv("CELL_DEDICATED"),
+        "Services are disabled for dedicated installations.",
+    )
+    approved_runtime()
+    return cell_oci_cache.catalog(TEMPLATES)
+
+
 def image_command(a):
+    if getattr(a, "name", None):
+        specs, _ = service_catalog()
+        root = validate(a.name)
+        with operation_lock(root, "images"):
+            workspace = workspace_for(root, cfg(root), a.workspace)
+            if a.action == "pull":
+                require(
+                    not sys.stdin.isatty(),
+                    "Use the operator launcher to prepare services",
+                )
+                cell_oci_cache.prepare(
+                    workspace, specs, a.image, a.replace, cell_oci_cache.request
+                )
+                return
+            rows = list(cell_oci_cache.listing(workspace, specs))
+            if a.json:
+                print(json.dumps(rows))
+            else:
+                for row in rows:
+                    print(
+                        row["name"],
+                        row["status"],
+                        row["platform"],
+                        row["bytes"],
+                        "bytes",
+                        row["digest"] or "unselected",
+                        "previous " + row["previous"] if row["previous"] else "",
+                    )
+            return
     if a.action == "verify":
         allow_images()
         index = cell_workbench.cached_image(HOME, TEMPLATES, a.image)
@@ -2071,7 +2112,10 @@ def network_report(root, a):
         if cell_providers.remote(c["model"])
         else "NEAR"
     )
-    return cell_network.report(root.name, status, problems, sys.platform, route, a.json)
+    profiles = {} if os.getenv("CELL_DEDICATED") else cell_replay.available(TEMPLATES)
+    return cell_network.report(
+        root.name, status, problems, sys.platform, route, a.json, profiles=profiles
+    )
 
 
 def start_vm(root, c, *, block_gateway=False, shares=None):
@@ -2131,6 +2175,7 @@ def guest_checks(workbench=False, *, folio=False, config=None, bindings=()):
         "tool_worker.py": ("/usr/local/sbin/tool_worker.py", "644"),
         "work_paths.py": ("/usr/local/sbin/work_paths.py", "600"),
         "services.py": ("/usr/local/sbin/services.py", "600"),
+        "replay.py": ("/usr/local/sbin/replay.py", "644"),
         "cell-session": ("/usr/local/libexec/check", "755"),
         "cell-test": ("/usr/local/libexec/network-test", "755"),
         "runner.py": (RUNNER, "700"),
@@ -3382,38 +3427,107 @@ def project_checkpoint(a, files, snapshot):
     return checkpoint
 
 
-def stage_services(target, a):
-    names = getattr(a, "services", None)
-    if not names:
-        return
-    raw = read(TEMPLATES / "services.json", 4096)
-    runtime = runpy.run_path(str(TEMPLATES / "services.py"))
-    approved = runtime["pins"](raw)
-    if not set(names) <= approved.keys():
-        raise StartupError(
-            "The installed service catalog does not include this selection."
+def network_plan(root, c, a, w):
+    port = getattr(a, "preview", None)
+    if not (getattr(a, "services", None) or getattr(a, "network", None) or port):
+        return None, None
+    if port:
+        require(
+            sys.stderr.isatty(), "A local preview needs a private terminal on stderr"
         )
+    specs, runtime = service_catalog()
+    item, names = cell_replay.select(TEMPLATES, a, specs, runtime["selection"])
+    if w is None and (names or item.get("dependencies") or "resource" in item):
+        w = workspace_for(root, c)
+    services = None
+    if names:
+        project = cell_cli.run_target(root.name, a.policy.workspace)
+        services = cell_oci_cache.plan(w, specs, names, project)
+    if "resource" in item:
+        print(
+            "This profile shares a private resource with the worker. The model can receive it.",
+            file=sys.stderr,
+        )
+    data = cell_replay.payload(w, item, port) if item or port else None
+    a.selected_services = tuple(names)
+    return services, data
+
+
+def stage_replay(target, data):
+    if data is None:
+        return
+    try:
+        guest(
+            target.name,
+            "sudo",
+            RUNNER,
+            "replay",
+            input=data,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            no_start=True,
+            timeout=120,
+        )
+    except subprocess.CalledProcessError:
+        raise ValueError(
+            "Offline staging failed. Check the project lockfiles against cell workspace prepare and available temporary space."
+        ) from None
+
+
+@contextlib.contextmanager
+def web_preview(target, a):
+    def capture():
+        return guest(
+            target.name,
+            "sudo",
+            RUNNER,
+            "web-preview",
+            no_start=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=7,
+        ).stdout
+
+    port = getattr(a, "preview", None)
+    with (
+        cell_preview.preview(port, capture),
+        cell_inspect.active_network(
+            getattr(a, "network", None) or "isolated",
+            getattr(a, "selected_services", ()),
+            port is not None,
+        ),
+    ):
+        yield
+
+
+def stage_services(target, snapshot):
+    if snapshot is None:
+        return
+    names = list(snapshot[2])
+    runtime = runpy.run_path(str(TEMPLATES / "services.py"))
     cell_inspect.phase("Starting services")
     print(
         "Starting temporary services on worker loopback. Data will be discarded.",
         file=sys.stderr,
     )
     try:
-        guest(
-            target.name,
-            "sudo",
-            RUNNER,
-            "services",
-            *names,
-            input=raw,
-            timeout=480,
-            stdout=subprocess.DEVNULL,
-            no_start=True,
-        )
+        with cell_oci_cache.transfer(snapshot) as archive:
+            guest(
+                target.name,
+                "sudo",
+                RUNNER,
+                "services",
+                *names,
+                stdin=archive,
+                timeout=540 + 220 * len(names),
+                stdout=subprocess.DEVNULL,
+                no_start=True,
+            )
     except subprocess.CalledProcessError as exc:
         if exc.returncode == 78:
             raise StartupError(
-                "The guest lacks the selected service images. Run cell image build --refresh --services and rebuild any prepared worker template."
+                "The guest lacks the offline OCI engine. Run cell image build --refresh --services and rebuild any prepared worker template."
             ) from exc
         if message := runtime["failure_message"](exc.returncode):
             raise StartupError(message) from exc
@@ -3500,16 +3614,19 @@ def finish_guest(target, prepared, *, services=False):
         try:
             cell_watchdog.end_lease()
         finally:
-            guest(
-                target.name,
-                "sudo",
-                RUNNER,
-                "cleanup",
-                no_start=True,
-                # Service teardown also removes the two containers and engine.
-                # Reserve part of the 30-second cleanup budget for VM removal.
-                timeout=life.remaining(20 if services else 10),
-            )
+            # Force stops interrupt SSH while a guest process can still hold the
+            # workspace open. Leave its expiry timer armed and go directly to
+            # execution_vm shutdown, clone removal and cleanup_status checks.
+            if not cell_watchdog.discarding():
+                guest(
+                    target.name,
+                    "sudo",
+                    RUNNER,
+                    "cleanup",
+                    no_start=True,
+                    # Reserve part of the cleanup budget for VM removal.
+                    timeout=life.remaining(20 if services else 10),
+                )
 
 
 def launch_worker(root, c, a):
@@ -3561,6 +3678,7 @@ def launch_worker(root, c, a):
     with lock("_registry"):
         markers = rotation()
     limits = argparse.Namespace(max_files=10000, max_bytes=512 * 1024**2)
+    service_snapshot, replay = network_plan(root, c, a, w)
     with launch_vm(root, c, a, shares, mount_elapsed) as target:
         try:
             guest(
@@ -3578,12 +3696,13 @@ def launch_worker(root, c, a):
             )
             cell_watchdog.lease()
             cell_inspect.phase("Staging files")
-            stage_services(target, a)
+            stage_services(target, service_snapshot)
             if snapshot is not None:
                 transfer(target, "snapshot", {"snapshot.bin": snapshot}, markers)
                 stage_project(target, checkpoint, markers)
             transfer(target, "receive", inputs, markers)
             transfer(target, "restore", files, markers)
+            stage_replay(target, replay)
             staged(a)
 
             def invoke(*, retry=False):
@@ -3640,7 +3759,8 @@ def launch_worker(root, c, a):
                 code = invoke(retry=True)
 
             try:
-                code = invoke()
+                with web_preview(target, a):
+                    code = invoke()
                 if w:
                     save_work(
                         target,
@@ -3666,7 +3786,7 @@ def launch_worker(root, c, a):
                 collect_outbox(target, limits, markers, w, run_id)
             return int(code)
         finally:
-            finish_guest(target, True, services=bool(getattr(a, "services", None)))
+            finish_guest(target, True, services=service_snapshot is not None)
 
 
 def launch(root, a):
@@ -3955,6 +4075,7 @@ def launch(root, a):
         scan(history, markers)
     limits = argparse.Namespace(max_files=10000, max_bytes=512 * 1024**2)
     package = None
+    service_snapshot, replay = network_plan(root, c, a, w)
     with launch_vm(root, c, a, shares, mount_elapsed) as target:
         cell_inspect.phase("Starting gateway")
         prepared = False
@@ -4015,7 +4136,7 @@ def launch(root, a):
                             file=sys.stderr,
                         )
                     return
-                stage_services(target, a)
+                stage_services(target, service_snapshot)
                 if getattr(a, "directory_stdin", False):
                     print(
                         "Staging editable project…"
@@ -4034,6 +4155,7 @@ def launch(root, a):
                 transfer(target, "receive", inputs, markers)
                 if w:
                     transfer(target, "restore", files, markers)
+                stage_replay(target, replay)
                 if history or native:
                     cell_inspect.phase("Restoring chats")
                 if history:
@@ -4062,7 +4184,8 @@ def launch(root, a):
                     ):
                         cell_inspect.phase("In session")
                         staged(a)
-                        run_client(target, a, private)
+                        with web_preview(target, a):
+                            run_client(target, a, private)
                         if completed is not None:
                             completed.set()
                 finally:
@@ -4128,7 +4251,7 @@ def launch(root, a):
                     rows = ingest(target, limits, markers, live="out")
                     package = private_package(root, c, rows, run_id)
         finally:
-            finish_guest(target, prepared, services=bool(getattr(a, "services", None)))
+            finish_guest(target, prepared, services=service_snapshot is not None)
             if prepared:
                 if test and sys.exc_info()[0] is None:
                     print("PASS workspace unmounted", file=sys.stderr)
@@ -5209,7 +5332,8 @@ def bootstrap_archive(*, services=False):
         for name in (
             "provision.sh",
             "services.py",
-            "services.json",
+            "replay.py",
+            *(("enable-services",) if services else ()),
             "nftables.conf",
             "dnsmasq-cell.conf",
             "cell-check",
@@ -5221,15 +5345,7 @@ def bootstrap_archive(*, services=False):
             "cell-session",
             "cell-test",
         ):
-            body = read(TEMPLATES / name, 1024**2)
-            if name == "services.json":
-                if services:
-                    catalog = runpy.run_path(str(TEMPLATES / "services.py"))["pins"](
-                        body
-                    )
-                    require(catalog, "No service images configured")
-                else:
-                    body = b'{"services": {}}\n'
+            body = b"" if name == "enable-services" else read(TEMPLATES / name, 1024**2)
             info = tarfile.TarInfo(name)
             info.size = len(body)
             archive.addfile(info, io.BytesIO(body))
@@ -6256,11 +6372,40 @@ def parse(argv):
         action="store_true",
         help="disable forwarding, SSH sharing and proxy inheritance on a stopped cell",
     )
+    deps = sub.add_parser("prepare-deps", allow_abbrev=False)
+    deps.add_argument("name", metavar="NAME")
+    deps.add_argument(
+        "directory",
+        metavar="DIR",
+        type=Path,
+        help="read root Cargo.lock and package-lock.json without running project code",
+    )
+    deps.add_argument(
+        "--network",
+        metavar="PROFILE",
+        action=SingleScope,
+        help="installed preparation profile (default replay)",
+    )
+    deps.add_argument("-w", "--workspace", action=SingleScope, help=argparse.SUPPRESS)
     images = sub.add_parser(
         "images", help="list worker pins or load a local OCI layout", allow_abbrev=False
     )
     if public == ("image", "ls"):
         images.set_defaults(action=None)
+        images.add_argument(
+            "--for",
+            dest="name",
+            metavar="PROJECT",
+            action=SingleScope,
+            default=argparse.SUPPRESS,
+        )
+        images.add_argument(
+            "-w",
+            "--workspace",
+            action=SingleScope,
+            help=argparse.SUPPRESS,
+            default=argparse.SUPPRESS,
+        )
     else:
         if public and argv[0] == "images":
             images.prog = "cell image"
@@ -6272,8 +6417,12 @@ def parse(argv):
             "pull", help="fetch pinned layers with ORAS on the host", allow_abbrev=False
         )
         pull.add_argument("image")
+        origin = pull.add_mutually_exclusive_group(required=True)
+        origin.add_argument("--from", dest="repository", metavar="REGISTRY/REPO")
+        origin.add_argument("--for", dest="name", metavar="PROJECT", action=SingleScope)
+        pull.add_argument("--replace", metavar="OLD_DIGEST", action=SingleScope)
         pull.add_argument(
-            "--from", dest="repository", required=True, metavar="REGISTRY/REPO"
+            "-w", "--workspace", action=SingleScope, help=argparse.SUPPRESS
         )
         source.add_parser(
             "verify", help="check every cached native layer against its pin"
@@ -6668,7 +6817,7 @@ def parse(argv):
     base_parser.add_argument(
         "--services",
         action="store_true",
-        help="install the pinned guest database services during a new build",
+        help="install the offline OCI service engine during a new build",
     )
     base_args = base_parser.add_mutually_exclusive_group()
     base_args.add_argument(
@@ -6868,11 +7017,24 @@ def parse(argv):
         cmd = commands[n]
         cmd.add_argument("--cow", action="store_true", help=argparse.SUPPRESS)
         cmd.add_argument(
+            "--network",
+            action=SingleScope,
+            metavar="PROFILE",
+            help="use an installed offline profile such as replay or outage",
+        )
+        cmd.add_argument(
+            "--preview",
+            type=int,
+            action=SingleScope,
+            metavar="PORT",
+            help="show a private local URL for a text preview of GET / in the worker",
+        )
+        cmd.add_argument(
             "--service",
-            choices=("redis", "postgres"),
+            metavar="NAME",
             dest="services",
             action="append",
-            help="start a disposable service on worker loopback. Repeat for both.",
+            help="start a disposable service on worker loopback. Repeat for up to four.",
         )
         cmd.add_argument(
             "--fetch",
@@ -7088,6 +7250,16 @@ def parse(argv):
             "The default workspace cannot be deleted separately.",
         )
     if a.cmd == "images":
+        if getattr(a, "name", None) is not None:
+            validate_label(a.name)
+            a.workspace = getattr(a, "workspace", None)
+            if a.workspace is not None:
+                validate_label(a.workspace)
+        else:
+            require(
+                not getattr(a, "workspace", None) and not getattr(a, "replace", None),
+                "Use --for PROJECT to manage service images",
+            )
         require(
             not (a.action and a.json),
             "Use --json only when listing images",
@@ -7175,10 +7347,44 @@ def parse(argv):
             not a.name.endswith("."), "Remove the trailing period from the cell name."
         )
         validate_label(a.name)
+    if a.cmd == "prepare-deps":
+        a.network = a.network if a.network is not None else "replay"
+        validate_label(a.name)
+        if a.workspace is not None:
+            validate_label(a.workspace)
+        require(
+            not os.getenv("CELL_DEDICATED"),
+            "Preparation is disabled for dedicated installations",
+        )
+        cell_replay.profile(TEMPLATES, a.network)
     if a.cmd in ("open", "run"):
+        if a.network is not None or a.preview is not None:
+            require(
+                not os.getenv("CELL_DEDICATED"),
+                "Network extensions are disabled for dedicated installations",
+            )
+            if a.preview is not None:
+                require(
+                    not a.incognito
+                    and not getattr(a, "ephemeral", False)
+                    and cell_replay.valid_port(a.preview),
+                    "Use --preview with a saved run and a worker port from 1024 to 65535 except 8080",
+                )
+            item = cell_replay.profile(
+                TEMPLATES, a.network if a.network is not None else "isolated"
+            )
+            a.needs_snapshot = bool(
+                item.get("dependencies") or item.get("services") or "resource" in item
+            )
+            require(
+                not (a.incognito and "resource" in item),
+                "Private resource profiles require a saved run",
+            )
         if a.services:
             require(
-                len(a.services) == len(set(a.services)), "Choose a service only once"
+                len(a.services) == len(set(a.services)) <= 4
+                and all(re.fullmatch("[a-z][a-z0-9-]{0,30}", n) for n in a.services),
+                "Choose up to four distinct service names",
             )
         if a.fetch is not None:
             require(
@@ -7697,6 +7903,18 @@ def dispatch(a):
         return purge(a)
     if a.cmd == "templates":
         return template_command(a)
+    if a.cmd == "prepare-deps":
+        require(
+            stat.S_ISFIFO(os.fstat(0).st_mode) and stat.S_ISFIFO(os.fstat(1).st_mode),
+            "Use the operator launcher for preparation",
+        )
+        approved_runtime()
+        item = cell_replay.profile(TEMPLATES, a.network)
+        root = validate(a.name)
+        with operation_lock(root, "images"):
+            return cell_replay.receive(
+                workspace_for(root, cfg(root), a.workspace), item
+            )
     if a.cmd == "images":
         return image_command(a)
     if a.cmd == "usage":

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Run as the operator on an existing Ubuntu 24.04 Cell host.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(uname -s) == Linux && $EUID != 0 ]] || exit 2
+case "${1:-}" in
+  --replace-base|--reuse-base) ;;
+  *) echo 'Choose --replace-base to rebuild the shared service base or --reuse-base to test an existing one.' >&2; exit 2 ;;
+esac
+command -v git >/dev/null || { echo 'Git is required on the operator host.' >&2; exit 1; }
+umask 077
+tools=$(mktemp -d "$HOME/cell-tools.XXXXXXXX")
+trap 'chmod -R u+w "$tools" && rm -rf -- "$tools"' EXIT
+if ! command -v oras >/dev/null; then
+  echo 'Building the pinned ORAS client in a temporary operator directory.'
+  if ! command -v go >/dev/null; then
+    # Ubuntu authenticates these packages with its configured apt indexes.
+    # Extract only in the temporary directory, without root or package scripts.
+    (
+      cd "$tools"
+      apt-get download golang-1.22-go golang-1.22-src
+      for deb in ./*.deb; do dpkg-deb -x "$deb" .; done
+    )
+    export GOROOT="$tools/usr/lib/go-1.22"
+    export PATH="$GOROOT/bin:$PATH"
+  fi
+  GOBIN="$tools/bin" GOPATH="$tools/go" GOCACHE="$tools/cache" GOENV=off GOFLAGS=-modcacherw \
+    GOTOOLCHAIN=go1.26.12 GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
+    go install oras.land/oras/cmd/oras@v1.3.0
+  export PATH="$tools/bin:$PATH"
+fi
+oras version
+if [[ $1 == --replace-base ]]; then
+  sudo ./setup-host.sh
+  cell image build --refresh --services
+fi
+./scripts/qualify-release --linux-development --report "rc2-linux-$(date +%Y%m%d-%H%M%S).json"
