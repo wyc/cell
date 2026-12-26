@@ -18,7 +18,19 @@ Keep package resolution, language-specific setup, tool installation and registry
 
 Before wider use, run a synthetic session across an attestation renewal, a temporary provider outage and an interruption. Verify that unverified replies stay blocked and the last completed work survives. Check that a new developer can start, export, resume and delete a project using the guide alone.
 
-## 4.33 proposal · Bring your own OCI worker
+## 4.33 · Python maintainability
+
+Keep the public CLI, stored workspaces and isolation policy compatible with RC1. Make each change small enough to review and qualify independently. Use the tagged RC1 behavior as the reference.
+
+1. **Establish the baseline.** Add a shared Python project configuration, reproducible development dependencies and CI for the host and guest alongside the image checks. Provide Make targets for formatting, linting, type checks, unit tests, branch coverage and qualification. Use Ruff and one strict type checker for new core modules. Keep developer tools out of the installed runtime.
+2. **Make the launcher importable.** Keep a thin executable. Extract command parsing, dispatch and presentation in stages. Pass paths, clocks, storage and VM operations explicitly. Replace dynamic launcher loading in the operator, watchdog and standby worker, then migrate tests away from patching function globals. Cover package installation and release fingerprinting as modules move.
+3. **Resolve policy before execution.** Validate CLI and persisted data into immutable typed configuration. Build one execution plan for resources, inference, retention, networking, inputs and exports. Use it for previews and launches. Keep live checks at the point of use. Give operational errors stable codes, safe explanations, retry guidance and a save status when known.
+4. **Centralize VM ownership.** Define a small backend interface around Lima. Document legal transitions, lock order and cleanup obligations from clone through standby, handoff, shutdown and recovery. Reconcile recorded intent with observed VM state and generation ownership after interruptions. Keep platform-specific enforcement explicit.
+5. **Prove behavior as components move.** Add CLI compatibility fixtures, previous workspace formats, backend contract tests, deterministic clocks, stateful tests and injected storage and provider failures. Exercise concurrent stops, interrupted checkpoints and repeated standby cycles. Split guest setup, restrictions and command execution behind tested interfaces. Profile before optimizing.
+
+**Done when** RC1's 790 unit tests and 61 qualification checks remain covered and pass alongside the new tests. Existing workspaces open without migration. Production code imports the application directly. New core modules pass strict type checks. Preserve the release timing targets and isolation checks without adding a mandatory service. Compare cold and warm timings on the same host and investigate regressions before release.
+
+## 4.34 proposal · Bring your own OCI worker
 
 Today, [Cell loads pinned workers](docs/MANAGEMENT.md#reuse-a-local-build) from the installed registry. Start with one independently built Linux worker. Keep the trusted Lima base and controller separate from the image.
 

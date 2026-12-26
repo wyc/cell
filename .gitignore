@@ -7,8 +7,22 @@ node_modules/
 *.key
 *.pem
 *.db
-*.db.enc
+*.enc
 *.jsonl
+
+# Local provider credentials and operator imports
+*.provider.json
+auth.json
+credentials.json
+/export.json
+/.npmrc
+/.netrc
+
+# Transient build output and local VM state
+/model/.build.*/
+.cell-owner
+.cell-template
+/lima/
 
 /.purple-metadata/
 /.purple-build/
