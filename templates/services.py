@@ -190,12 +190,40 @@ def stage(code):
         raise ServiceFailure(code, False) from exc
 
 
-def wait_ready(*args):
+def wait_engine():
     deadline = time.monotonic() + 40
-    while docker(*args, check=False).returncode:
+    while docker("info", check=False).returncode:
         if time.monotonic() >= deadline:
             raise TimeoutError("Guest service readiness timed out")
         time.sleep(0.3)
+
+
+# One exec per service. Running a new Docker CLI, runc and process for
+# every poll competes with initdb for disk and CPU on cold nested guests.
+# The probe exits with the container. Its parent owns the wall-clock limit.
+PROBE = """
+while :; do
+    "$@" && exit 0
+    case $? in
+        1|2) sleep 1 || exit 1 ;;
+        *) exit 1 ;;
+    esac
+done
+"""
+
+
+def wait_database(name):
+    timeout = {"postgres": 120, "redis": 40}[name]
+    docker(
+        "exec",
+        "cell-" + name,
+        "/bin/sh",
+        "-c",
+        PROBE,
+        "probe",
+        *SPECS[name][3],
+        timeout=timeout,
+    )
 
 
 class ServiceUnavailable(ValueError):
@@ -214,7 +242,7 @@ def start(work, names, approved):
         ENGINE.mkdir(mode=0o700)
         (work / "engine").touch(exist_ok=False)
         subprocess.run(engine(), check=True, timeout=20)
-        wait_ready("info")
+        wait_engine()
     for i, name in enumerate(names):
         code = {"redis": 81, "postgres": 83}[name]
         with stage(code):
@@ -223,7 +251,7 @@ def start(work, names, approved):
                 timeout=CREATE_TIMEOUT,
             )
         with stage(code + 1):
-            wait_ready("exec", "cell-" + name, *SPECS[name][3])
+            wait_database(name)
     with stage(85):
         verify_network(work, names)
 

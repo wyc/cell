@@ -3406,7 +3406,7 @@ def stage_services(target, a):
             "services",
             *names,
             input=raw,
-            timeout=360,
+            timeout=480,
             stdout=subprocess.DEVNULL,
             no_start=True,
         )
@@ -5371,7 +5371,7 @@ def build_base(previous, stamp, refresh, *, services=False):
                 "cell-verify",
                 "/usr/local/sbin/cell-verify",
                 *verifier_args,
-                timeout=570 if services else 165,
+                timeout=690 if services else 165,
                 input=update,
                 stdin=subprocess.DEVNULL if update is None else None,
             )

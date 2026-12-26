@@ -301,6 +301,46 @@ class Development(unittest.TestCase):
         self.assertFalse((self.work / "service-net").exists())
         self.assertTrue((self.work / "engine").exists())
 
+    def test_readiness_uses_one_exec_and_distinguishes_exit_from_delay(self):
+        wait = services["wait_database"]
+        for failure, status in (
+            (subprocess.CalledProcessError(1, "docker"), 84),
+            (subprocess.TimeoutExpired("docker", 120), 94),
+        ):
+            docker = unittest.mock.Mock(side_effect=failure)
+            with (
+                patch.dict(wait.__globals__, docker=docker),
+                self.assertRaises(services["ServiceFailure"]) as err,
+                services["stage"](84),
+            ):
+                wait("postgres")
+            self.assertEqual(err.exception.status, status)
+            docker.assert_called_once()
+            self.assertEqual(
+                docker.call_args.args[:3], ("exec", "cell-postgres", "/bin/sh")
+            )
+            self.assertEqual(docker.call_args.kwargs["timeout"], 120)
+
+        # Exercise the exact readiness loop without Docker or a network.
+        script = services["PROBE"]
+        for code, expected in ((1, 0), (2, 0), (3, 1), (127, 1)):
+            probe = f"if test -f ready; then exit 0; fi; touch ready; exit {code}"
+            with tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run(
+                    [
+                        "/bin/sh",
+                        "-c",
+                        "sleep() { :; }\n" + script,
+                        "probe",
+                        "/bin/sh",
+                        "-c",
+                        probe,
+                    ],
+                    cwd=tmp,
+                    timeout=3,
+                )
+                self.assertEqual(result.returncode, expected)
+
     def test_service_stop_order_and_engine_cleanup(self):
         (self.work / "engine").touch()
         (self.work / "service-net").write_text(
