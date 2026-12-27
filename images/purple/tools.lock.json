@@ -84,17 +84,255 @@
         }
       },
       "tools": {
+        "binutils-common": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "5e22790745db665919faabcfd4afd8fbe72553f58c7d7e479019669220788cbc",
+          "size": 241106,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-common_2.42-4ubuntu2.12_amd64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "binutils-x86-64-linux-gnu": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "bd898cf6c8a202568504ad00b8553c3ccc28fef3a3a3f6bad49c2c616566c79c",
+          "size": 2462772,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-x86-64-linux-gnu_2.42-4ubuntu2.12_amd64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
         "cosign": {
           "sha256": "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe",
           "size": 147611357,
           "url": "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64",
           "version": "3.1.7"
         },
+        "cpp-13-x86-64-linux-gnu": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "49ed57cca1eec0b6225f97102a2f2de11f2c634357918d8a1c10e8a999fb2cd0",
+          "size": 10717460,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/cpp-13-x86-64-linux-gnu_13.3.0-6ubuntu2~24.04.2_amd64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "g++-13-x86-64-linux-gnu": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "cd4b9acb2e97fa3a1e060ad9a0c22163b0872ee8caacc710d3b8fa68eda3df0b",
+          "size": 12158808,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/g++-13-x86-64-linux-gnu_13.3.0-6ubuntu2~24.04.2_amd64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "gcc-13-base": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "caa8801348b2db39a319bc4dcbe979aa1974b61de5a4cd7adc806501168917b6",
+          "size": 51796,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/gcc-13-base_13.3.0-6ubuntu2~24.04.2_amd64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "gcc-13-x86-64-linux-gnu": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "473138991ceb188c8e2c8f474221d8c60401ea2875a8765847163958b64da60e",
+          "size": 21092894,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/gcc-13-x86-64-linux-gnu_13.3.0-6ubuntu2~24.04.2_amd64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "gcc-14-base": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "321fb3847214e0995bd59b833993bc6295cf9c9019eaeb09d31b540e12c7c69a",
+          "size": 51148,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/gcc-14-base_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
         "gh": {
           "sha256": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
           "size": 15257291,
           "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz",
           "version": "2.108.0"
+        },
+        "libasan8": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "85a547d2792e3d3507a27432c8f804fdac021f08cf51a61126eb76a51d553695",
+          "size": 3026532,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libasan8_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libatomic1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "a03c174318368723a3fe1d0425af58f823e87faf8a34570f098c18314317adf3",
+          "size": 10466,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libatomic1_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libbinutils": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "9681352d1e2e9ae04910f27179fcb0a9977dc6aca8100d819edbdfd0c8e51854",
+          "size": 578020,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libbinutils_2.42-4ubuntu2.12_amd64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libc6-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "130349d4f3ac508d349fcd822aa7b27516c27d21996e6fd1c448bc36741c2a49",
+          "size": 2123998,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6-dev_2.39-0ubuntu8.13_amd64.deb",
+          "version": "2.39-0ubuntu8.13"
+        },
+        "libcc1-0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "b555fca8f30ef905cd855541abccfe8275245c23258e3d06158dcbf3e9c7dce7",
+          "size": 48056,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libcc1-0_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libcrypt-dev": {
+          "release": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+          "sha256": "2edff420ef80b4a3f3751e65c33423ef30e563122a58b759e4854ea8d84ba1b1",
+          "size": 111780,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcrypt/libcrypt-dev_4.4.36-4build1_amd64.deb",
+          "version": "1:4.4.36-4build1"
+        },
+        "libctf-nobfd0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "d070d870cbcd601f39c1dda72b7ee38721ae03ae24815d1b656d723a176159e9",
+          "size": 98860,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libctf-nobfd0_2.42-4ubuntu2.12_amd64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libctf0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "87efe5c972579f2b8a973a4c42abc4b45a190b044b5ecb941d12be89a08b48ba",
+          "size": 94488,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libctf0_2.42-4ubuntu2.12_amd64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libgcc-13-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "577669ab6c521d0b874575d0a680b716cbc8bbdcd03840551c61fe249a4b7b4c",
+          "size": 2680802,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/libgcc-13-dev_13.3.0-6ubuntu2~24.04.2_amd64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "libgomp1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "cfbb598141bdb90dfb7a76bd15de5c8997d555a77bee979fb3c3081d945c27d4",
+          "size": 147836,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libgomp1_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libgprofng0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "c360fc8d206f1c8a056c9198c3eae4911b21adbb2fbb985423c7d67871426cdb",
+          "size": 848700,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libgprofng0_2.42-4ubuntu2.12_amd64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libhwasan0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "a6acaad5943a576e2b4046bbe9b112d65e23b7cd162608af1be03b4fd56e25ee",
+          "size": 1640758,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libhwasan0_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libisl23": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "4e040926e50fb961fae9bf95660189d468336a4a17bc321872c434fc8f777e7f",
+          "size": 679812,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/i/isl/libisl23_0.26-3build1.1_amd64.deb",
+          "version": "0.26-3build1.1"
+        },
+        "libitm1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "694c1f1df28ca9bad91ae032095dba94a16ae7f11d86e2aea3f25a9c064e1e97",
+          "size": 29694,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libitm1_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libjansson4": {
+          "release": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+          "sha256": "0cf79113f5d193ce9af2be2ff4b2c3b30dd4e55a0b6c47f7d28f6c849ff3aa60",
+          "size": 32830,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/j/jansson/libjansson4_2.14-2build2_amd64.deb",
+          "version": "2.14-2build2"
+        },
+        "liblsan0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "f06e2b332ff09c8df0daa6a5daba0011ebec0b6184c05c643f049a273236683e",
+          "size": 1321702,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/liblsan0_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libmpc3": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "cebe6098bb3d66fdacac9dc6fe406a651216d9c00f27c3f9c159d15d96cdf864",
+          "size": 54636,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mpclib3/libmpc3_1.3.1-1build1.1_amd64.deb",
+          "version": "1.3.1-1build1.1"
+        },
+        "libmpfr6": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "aebc1c8b69a1f98bb43dfc268daecd181116dbf40b13ee4e822eb4bdd52b493a",
+          "size": 353020,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mpfr4/libmpfr6_4.2.1-1build1.1_amd64.deb",
+          "version": "4.2.1-1build1.1"
+        },
+        "libpkgconf3": {
+          "release": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+          "sha256": "fc3a57e8f931ec06cb7c51acc56878f1fec247ff02a7adcab26905c2faeb2792",
+          "size": 30652,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/pkgconf/libpkgconf3_1.8.1-2build1_amd64.deb",
+          "version": "1.8.1-2build1"
+        },
+        "libquadmath0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "ef8be0428c8a6c95fd09c9db486d492b4ac6aced95d39f4614aa1dc00aee8814",
+          "size": 153348,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libquadmath0_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libsframe1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "78361191154e26b78f83ebe2ca6c9eff1edd12ff1ce1a5ed048b6c6187d83c81",
+          "size": 16634,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libsframe1_2.42-4ubuntu2.12_amd64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libsqlite3-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "64062a6050a3f00902d6e4289f81ccc602343c71757a4ee5a60f438f8e3e292d",
+          "size": 911726,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sqlite3/libsqlite3-dev_3.45.1-1ubuntu2.12_amd64.deb",
+          "version": "3.45.1-1ubuntu2.12"
+        },
+        "libssl-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "a45c99ce55d665a421ad64762bd9d764c6036e0c88fe8355108522497989e74e",
+          "size": 2409628,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl-dev_3.0.13-0ubuntu3.18_amd64.deb",
+          "version": "3.0.13-0ubuntu3.18"
+        },
+        "libstdc++-13-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "5e1ad07b7381a525c63f02bf0132ca4d57d496f1500812dbf0ef2d16ba584f59",
+          "size": 2419818,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/libstdc++-13-dev_13.3.0-6ubuntu2~24.04.2_amd64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "libtsan2": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "ff93cd529ba72f2ec382dba0c8a5cb9afeba9f2406c74ff65773f740d274a168",
+          "size": 2771854,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libtsan2_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libubsan1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "856177a609220daf3ceae87bd31df6945fcc2d930ec4328d2ae00d2bd6a1196e",
+          "size": 1183856,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libubsan1_14.2.0-4ubuntu2~24.04.2_amd64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "linux-libc-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "e262d0bc15e79084d4d2b4f56bb208716f2cc4d4361309d9a6ea7d6a01f00a40",
+          "size": 1633618,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux/linux-libc-dev_6.8.0-155.155_amd64.deb",
+          "version": "6.8.0-155.155"
         },
         "make": {
           "sha256": "1fe6a815b56c7b6e9ce4086a363f09444bbd0a0d30e230c453d0b78e44b57a99",
@@ -114,6 +352,13 @@
           "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.18_amd64.deb",
           "version": "3.0.13-0ubuntu3.18"
         },
+        "pkgconf-bin": {
+          "release": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+          "sha256": "7a812f05ee1610154b433e2ad54f6e4163fcbb306b9fb31afe959afb2e5e1545",
+          "size": 20730,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/pkgconf/pkgconf-bin_1.8.1-2build1_amd64.deb",
+          "version": "1.8.1-2build1"
+        },
         "python3-cbor2": {
           "sha256": "1a645910b77631447df9477e565286a2b72c9b129f8e5bccad00974695b37b56",
           "size": 58028,
@@ -125,6 +370,13 @@
           "size": 144006,
           "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sqlite3/sqlite3_3.45.1-1ubuntu2.12_amd64.deb",
           "version": "3.45.1-1ubuntu2.12"
+        },
+        "zlib1g-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "419902a649e1078f24596cdf31ced9c839519828790f59888056fcdcd58e8a28",
+          "size": 894134,
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/z/zlib/zlib1g-dev_1.3.dfsg-3.1ubuntu2.3_amd64.deb",
+          "version": "1:1.3.dfsg-3.1ubuntu2.3"
         }
       }
     },
@@ -212,17 +464,248 @@
         }
       },
       "tools": {
+        "binutils-aarch64-linux-gnu": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "bfef959ed1988ebe49f0537314e15a0593b9c7f7637b078e6801289097b957dd",
+          "size": 3301914,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/binutils/binutils-aarch64-linux-gnu_2.42-4ubuntu2.12_arm64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "binutils-common": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "0f30edfb2f803e8f12f1f2570c3e79fd27e313b2945cd81a96e943f01e832f6c",
+          "size": 241108,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/binutils/binutils-common_2.42-4ubuntu2.12_arm64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
         "cosign": {
           "sha256": "c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977",
           "size": 138265318,
           "url": "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-arm64",
           "version": "3.1.7"
         },
+        "cpp-13-aarch64-linux-gnu": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "f99c9af64d739946b2ddb8ab650eda35844ae6b6c2895ec76ec8a1ecc5d4431f",
+          "size": 9556916,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-13/cpp-13-aarch64-linux-gnu_13.3.0-6ubuntu2~24.04.2_arm64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "g++-13-aarch64-linux-gnu": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "9ca9d6d22e17d00a0789745807b383551a6ece3f41644e0684d8b5924d631e8f",
+          "size": 10890370,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-13/g++-13-aarch64-linux-gnu_13.3.0-6ubuntu2~24.04.2_arm64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "gcc-13-aarch64-linux-gnu": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "3c7bf5f4636487fc60ce0875068fb7ab9b3f2b93d2e738dc6179ad6382c47cd0",
+          "size": 18700634,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-13/gcc-13-aarch64-linux-gnu_13.3.0-6ubuntu2~24.04.2_arm64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "gcc-13-base": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "0c97aa675e7583ec57ec03d2645a24835e31ba11dd433d8980836d9c4c552232",
+          "size": 51818,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-13/gcc-13-base_13.3.0-6ubuntu2~24.04.2_arm64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "gcc-14-base": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "dc4d9e2f176ecaf3ee801ba3e34a8ebb8b2e0e832c4157cb8fdc970243b588aa",
+          "size": 51162,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/gcc-14-base_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
         "gh": {
           "sha256": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02",
           "size": 13866349,
           "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.tar.gz",
           "version": "2.108.0"
+        },
+        "libasan8": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "ec567fa7633add1150d10adbfbbb4fd4f5f5fe2aef914c3e5ddf629af70bff48",
+          "size": 2929532,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/libasan8_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libatomic1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "35d7ecdc48adf16588aaff2e502e1ad524adc122bdeb2a77671582b33f6ef5e6",
+          "size": 11602,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/libatomic1_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libbinutils": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "9c6c5b0552fce18a1f50e1877b0e2fa9a494c3be29a62b80ab1b8fc6ffb4abe0",
+          "size": 777488,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/binutils/libbinutils_2.42-4ubuntu2.12_arm64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libc6-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "36fa41ee151b706365f87075c58a531d80dded104d453d1c4d1d759a2ccbf667",
+          "size": 1596166,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/glibc/libc6-dev_2.39-0ubuntu8.13_arm64.deb",
+          "version": "2.39-0ubuntu8.13"
+        },
+        "libcc1-0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "67644444af0d5f38797c57f376058bce8a188fbc77b3517ec74499b423b81a98",
+          "size": 49736,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/libcc1-0_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libcrypt-dev": {
+          "release": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+          "sha256": "cadcc00021aa1082a8cb5cd1c2686b25b7a4d396f2029eaa1b12159ca46f1766",
+          "size": 118238,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcrypt/libcrypt-dev_4.4.36-4build1_arm64.deb",
+          "version": "1:4.4.36-4build1"
+        },
+        "libctf-nobfd0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "f246c34b5529fc2970bab93cb3db5961d96e3f21c6c74d5675e1631b1e8f5bdf",
+          "size": 101690,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/binutils/libctf-nobfd0_2.42-4ubuntu2.12_arm64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libctf0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "e3a46c24f66f18f5dbd2524786024aab504bf2e0c62ac803f03185abf76a6a3a",
+          "size": 95740,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/binutils/libctf0_2.42-4ubuntu2.12_arm64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libgcc-13-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "adca1bc1b7e050e438768a0d5c3c1ceee1823ae7d9ee2e1ec1ae98255a943eeb",
+          "size": 2473332,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-13/libgcc-13-dev_13.3.0-6ubuntu2~24.04.2_arm64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "libgomp1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "ded4e23c71dee7cd1a582e7ccfb27ee97dcbbb90c7f7670a9bd3e6f090ea26e8",
+          "size": 145146,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/libgomp1_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libgprofng0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "166bc520209e3dcd2df05366344ff5da5ccd872315a4856f5d939797deaed21c",
+          "size": 777054,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/binutils/libgprofng0_2.42-4ubuntu2.12_arm64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libhwasan0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "f985b053bf20f18cf1b049ec53811b60519cc209234be52bac48933e1b883952",
+          "size": 1604884,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/libhwasan0_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libisl23": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "250bff60f1405c2fa7cd8cdd839f83105c7fec9b42ed6cb5f62e1bcda709bbc2",
+          "size": 669128,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/i/isl/libisl23_0.26-3build1.1_arm64.deb",
+          "version": "0.26-3build1.1"
+        },
+        "libitm1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "74f2ca8092b2717866bd77669ec92b48ab3edc4cfb52f97816deb2e627c32ef2",
+          "size": 28142,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/libitm1_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libjansson4": {
+          "release": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+          "sha256": "a9d513eae76f4efb1c7370413bd21634fcfc0955e103d26af95f298af6c90abd",
+          "size": 34362,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/j/jansson/libjansson4_2.14-2build2_arm64.deb",
+          "version": "2.14-2build2"
+        },
+        "liblsan0": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "417eb0a6f42ee3d282babb857aa01263ec214dc988bd2abbff9b844ddcedda34",
+          "size": 1288754,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/liblsan0_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libmpc3": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "efc4a44fb7382db33bf3adbfd0058201fd73d0e56fd48662d653e9a93f6139da",
+          "size": 56402,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/mpclib3/libmpc3_1.3.1-1build1.1_arm64.deb",
+          "version": "1.3.1-1build1.1"
+        },
+        "libmpfr6": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "83517e4377082a35dcce66ec5310881a848486279f64d737919d1819b7884201",
+          "size": 329460,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/mpfr4/libmpfr6_4.2.1-1build1.1_arm64.deb",
+          "version": "4.2.1-1build1.1"
+        },
+        "libpkgconf3": {
+          "release": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+          "sha256": "f476cb81e1ecec6bf974f21181469cf5edcc749c4ead621469cdbf584dfd3be8",
+          "size": 31226,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pkgconf/libpkgconf3_1.8.1-2build1_arm64.deb",
+          "version": "1.8.1-2build1"
+        },
+        "libsframe1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "deaa6ff115d1f621fde1e1442098beb915d2d60ee18feaa89bca374d374e5901",
+          "size": 16280,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/binutils/libsframe1_2.42-4ubuntu2.12_arm64.deb",
+          "version": "2.42-4ubuntu2.12"
+        },
+        "libsqlite3-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "ac1dc66447be8e44d93a30fe3b19e67901966c2ee43a54bc62c543c2ad9e5bc3",
+          "size": 916686,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/sqlite3/libsqlite3-dev_3.45.1-1ubuntu2.12_arm64.deb",
+          "version": "3.45.1-1ubuntu2.12"
+        },
+        "libssl-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "41afe6daff79a70fc920829f5eff00e8e116c43905c7511d8649138a41c5433b",
+          "size": 2382086,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/libssl-dev_3.0.13-0ubuntu3.18_arm64.deb",
+          "version": "3.0.13-0ubuntu3.18"
+        },
+        "libstdc++-13-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "f4c79e5cbc1885f6f92978a2b4e345f60d30bba2a8beebfd07cc582750ac9af4",
+          "size": 2397266,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-13/libstdc++-13-dev_13.3.0-6ubuntu2~24.04.2_arm64.deb",
+          "version": "13.3.0-6ubuntu2~24.04.2"
+        },
+        "libtsan2": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "82176fa5fc999228616153e1b4240e9bc43e9432f1bd138337c1c9940cd5610f",
+          "size": 2696464,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/libtsan2_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "libubsan1": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "934b2a8ff834306ee99533538825f0e45f004d9d519ce32645f945aca71e331a",
+          "size": 1157028,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-14/libubsan1_14.2.0-4ubuntu2~24.04.2_arm64.deb",
+          "version": "14.2.0-4ubuntu2~24.04.2"
+        },
+        "linux-libc-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "4fa314d1a031cdb27b3a14d437cc777bd40a3a037aac79d99196cedd7ffe0b77",
+          "size": 1607720,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/linux/linux-libc-dev_6.8.0-155.155_arm64.deb",
+          "version": "6.8.0-155.155"
         },
         "make": {
           "sha256": "3bbbf5d426bc68fc232fc4e20f135aaf3eb76a514839acf82eeffa0dce9c81d4",
@@ -242,6 +725,13 @@
           "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.18_arm64.deb",
           "version": "3.0.13-0ubuntu3.18"
         },
+        "pkgconf-bin": {
+          "release": "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+          "sha256": "bcd0d24c48b8b73ed7ba20ffc21a3575d5d9bdd53c3cee5a8051b7bde5fbf638",
+          "size": 20458,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pkgconf/pkgconf-bin_1.8.1-2build1_arm64.deb",
+          "version": "1.8.1-2build1"
+        },
         "python3-cbor2": {
           "sha256": "a5be4125fb474101b84857772fc80c2d61514cae012f450430b2e7f5d8bd037f",
           "size": 58332,
@@ -253,6 +743,13 @@
           "size": 139676,
           "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/sqlite3/sqlite3_3.45.1-1ubuntu2.12_arm64.deb",
           "version": "3.45.1-1ubuntu2.12"
+        },
+        "zlib1g-dev": {
+          "release": "d8bcd037b705688931c1fcfccc38f6e2091e061eefa60b434c78f60fb03a067a",
+          "sha256": "5ad30e35e9bb0a66a1af4d1bac3d9f2035658040affec533e058001259e2796f",
+          "size": 893626,
+          "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/z/zlib/zlib1g-dev_1.3.dfsg-3.1ubuntu2.3_arm64.deb",
+          "version": "1:1.3.dfsg-3.1ubuntu2.3"
         }
       }
     }

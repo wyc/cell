@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Measure prepared and standby startup for an existing macOS test workspace."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import time
+
+
+def measure(name, selection, warm):
+    started = time.monotonic()
+    command = [
+        "cell",
+        "run",
+        name,
+        *selection,
+        "--volume",
+        "--temporary-services",
+        "--exec",
+        "python3",
+        "-IB",
+        "-c",
+        'from pathlib import Path; assert Path("/data").is_dir(); print("WORKER_READY",flush=True)',
+    ]
+    output = []
+    ready = None
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    ) as proc:
+        for line in proc.stdout:
+            if line.strip() == "WORKER_READY":
+                ready = time.monotonic() - started
+            else:
+                print(line, end="", flush=True)
+                output.append(line)
+    if proc.returncode or ready is None:
+        raise SystemExit("Worker startup or shutdown failed")
+    raw = "".join(output)
+    if (
+        "Using the prebooted VM." in raw
+    ) != warm or "Prepared images checked in " not in raw:
+        raise SystemExit("Unexpected boot or image source")
+    if "Disposable VM removed. Session control channels closed." not in raw:
+        raise SystemExit("VM shutdown unconfirmed")
+    elapsed = time.monotonic() - started
+    timings = dict(first_output_ms=round(ready * 1000), total_ms=round(elapsed * 1000))
+    for key, pattern in {
+        "vm": r"VM ready in ([0-9.]+)s",
+        "storage": r"Encrypted workspace disk enabled in ([0-9.]+)s",
+        "images": r"Prepared images checked in ([0-9.]+)s",
+        "staging": r"Session staging ([0-9.]+)s",
+    }.items():
+        match = re.search(pattern, raw)
+        if not match:
+            raise SystemExit("Missing timing for " + key)
+        timings[key + "_ms"] = round(float(match[1]) * 1000)
+    timings["services_ms"] = [
+        round(float(v) * 1000)
+        for v in re.findall(r"Started [a-z0-9-]+ in ([0-9.]+)s", raw)
+    ]
+    return timings
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("name")
+    parser.add_argument("--compose", required=True)
+    parser.add_argument("--report", type=str)
+    args = parser.parse_args()
+    selection = ["--compose", args.compose]
+
+    def cell(*argv, capture=False):
+        return subprocess.run(
+            ["cell", *argv],
+            stdin=subprocess.DEVNULL,
+            check=True,
+            stdout=subprocess.PIPE if capture else None,
+            timeout=900,
+        ).stdout
+
+    plan = json.loads(
+        cell(
+            "run", args.name, *selection, "--temporary-services", "--plan", capture=True
+        )
+    )
+    if (
+        not plan["services"]
+        or plan["reads"]
+        or plan["preview"]
+        or any(s["storage"] != "temporary" for s in plan["services"])
+    ):
+        raise SystemExit("Expected temporary services and no external reads")
+    if (
+        json.loads(cell("inspect", args.name, "--json", capture=True))["vm"]
+        != "Stopped"
+    ):
+        raise SystemExit("Choose a stopped test cell")
+    report = {"schema": 1, "passed": False, "target_ms": {"cold": 15000, "warm": 5000}}
+    stream = open(args.report, "x") if args.report else None
+    try:
+        cell("image", "prepare", args.name, *selection)
+        for kind in ("cold", "warm"):
+            if kind == "warm":
+                cell("system", "warm", args.name, *selection, "--volume")
+            report[kind] = measure(args.name, selection, kind == "warm")
+            if len(report[kind]["services_ms"]) != len(plan["services"]):
+                raise SystemExit("Service count changed")
+            report[kind]["on_target"] = (
+                report[kind]["first_output_ms"] < report["target_ms"][kind]
+            )
+            print(kind, json.dumps(report[kind]), flush=True)
+        report["passed"] = True
+        print("PASS prepared and standby image reuse, worker startup and shutdown")
+    finally:
+        if stream:
+            with stream:
+                print(json.dumps(report, indent=2), file=stream)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    main()

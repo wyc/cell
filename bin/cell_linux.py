@@ -210,16 +210,18 @@ def vm_listener(port):
         yield listener
 
 
-def lima(*args, **kw):
+def lima(*args, streaming=False, **kw):
+    launch = subprocess.Popen if streaming else subprocess.run
+    if not streaming:
+        kw["check"] = True
     if _control is None:
-        return subprocess.run(["limactl", *args], check=True, **kw)
+        return launch(["limactl", *args], **kw)
     # Keep subprocess.run's input, output, PTY and timeout semantics. The
     # short-lived client passes its standard descriptors directly to Lima.
     fd = _control.fileno()
-    return subprocess.run(
+    return launch(
         [sys.executable, "-IB", __file__, "client", str(fd), *args],
         pass_fds=(fd,),
-        check=True,
         **kw,
     )
 

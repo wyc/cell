@@ -1,4 +1,4 @@
-"""Project network profiles. Only the operator process performs online reads."""
+"""Installed profiles and operator-prepared offline dependencies."""
 
 import base64
 import getpass
@@ -12,7 +12,7 @@ import sys
 import tomllib
 import warnings
 
-from cell_cli import read_frame
+from cell_cli import UserError, read_frame
 from cell_directory import Fetch
 
 MIB = 1024**2
@@ -33,32 +33,117 @@ def valid_port(port):
     return type(port) is int and 1024 <= port <= 65535 and port != 8080
 
 
+def https_fixture(row):
+    routes = row.get("routes")
+    if (
+        set(row) != {"host", "port", "routes"}
+        or not valid_port(row["port"])
+        or not isinstance(row["host"], str)
+        or not re.fullmatch(r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\.test", row["host"])
+        or not isinstance(routes, list)
+        or not 1 <= len(routes) <= 16
+    ):
+        raise ValueError("HTTPS fixtures need one .test name and 1 to 16 routes")
+    seen = set()
+    total = 0
+    for route in routes:
+        if (
+            not isinstance(route, dict)
+            or set(route) - {"method", "path", "status", "body", "delay_ms", "type"}
+            or route.get("method") not in ("GET", "POST", "PUT", "PATCH", "DELETE")
+            or not isinstance(route.get("path"), str)
+            or not re.fullmatch(r"/[a-zA-Z0-9._~/-]{0,255}", route["path"])
+            or "//" in route["path"]
+            or route["path"].startswith("/_cell/")
+            or any(p in (".", "..") for p in route["path"].split("/"))
+            or route.get("type", "application/json")
+            not in ("application/json", "text/plain", "text/html")
+            or type(route.get("status")) is not int
+            or route["status"]
+            not in (200, 201, 202, 400, 401, 403, 404, 409, 429, 500, 502, 503, 504)
+            or type(route.get("delay_ms", 0)) is not int
+            or not 0 <= route.get("delay_ms", 0) <= 5000
+            or not isinstance(route.get("body"), str)
+        ):
+            raise ValueError("Invalid HTTPS fixture route")
+        pair = (route["method"], route["path"])
+        if pair in seen:
+            raise ValueError("Duplicate HTTPS fixture route")
+        seen.add(pair)
+        total += len(route["body"].encode())
+        if total > 32768:
+            raise ValueError("Fixture responses exceed 32 KiB")
+
+
+def read_summary(item):
+    return {
+        name: dict(
+            host=Fetch(rule["url"]).host,
+            requests=rule["requests"],
+            max_bytes=rule["max_bytes"],
+            timeout=rule["timeout"],
+            authenticated=rule.get("bearer", False),
+        )
+        for name, rule in item.get("reads", {}).items()
+    }
+
+
 def profile(templates, name):
     catalog = json.loads(
         (templates / "networks.json").read_bytes(), object_pairs_hook=unique
     )
     profiles = catalog["profiles"]
     if name not in profiles or not re.fullmatch("[a-z][a-z0-9-]{0,30}", name):
-        raise ValueError("Unknown installed network profile")
+        raise UserError(
+            "Unknown installed network profile. Run cell security network NAME to list profiles."
+        )
     item = profiles[name]
     if (
         not isinstance(item, dict)
-        or set(item) - {"dependencies", "fixtures", "resource", "services"}
+        or set(item) - {"dependencies", "fixtures", "resource", "services", "reads"}
         or type(item.get("dependencies", False)) is not bool
         or profiles.get("isolated") != {}
         or not isinstance(item.get("services", []), list)
         or not all(isinstance(n, str) for n in item.get("services", []))
     ):
         raise ValueError("Invalid network profile")
+    reads = item.get("reads", {})
+    if not isinstance(reads, dict) or len(reads) > 4:
+        raise ValueError("Choose at most four named HTTPS reads")
+    for op, rule in reads.items():
+        if (
+            not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", op)
+            or not isinstance(rule, dict)
+            or set(rule) - {"url", "requests", "max_bytes", "timeout", "bearer"}
+            or not isinstance(rule.get("url"), str)
+            or any(c in rule["url"] for c in "?#")
+            or type(rule.get("bearer", False)) is not bool
+            or any(
+                type(rule.get(k)) is not int or not 1 <= rule[k] <= limit
+                for k, limit in (("requests", 100), ("max_bytes", MIB), ("timeout", 30))
+            )
+        ):
+            raise ValueError("Invalid named HTTPS read or budget")
+        Fetch(rule["url"])
     fixtures = item.get("fixtures", {})
     if not isinstance(fixtures, dict) or len(fixtures) > 4:
         raise ValueError("Invalid fixture list")
+    hosts = set()
     for key, row in fixtures.items():
         if (
             not re.fullmatch("[a-z][a-z0-9_]{0,25}", key)
             or key.startswith(("cell_", "ssh_", "opencode_"))
             or not isinstance(row, dict)
-            or set(row) != {"port", "status", "delay_ms", "body"}
+        ):
+            raise ValueError("Invalid fixture name or definition")
+        if "host" in row:
+            https_fixture(row)
+            if row["host"] in hosts:
+                raise ValueError("Duplicate HTTPS fixture host")
+            hosts.add(row["host"])
+            continue
+        if (
+            set(row) != {"port", "status", "delay_ms", "body"}
             or not valid_port(row["port"])
             or type(row["status"]) is not int
             or row["status"]
@@ -84,21 +169,28 @@ def profile(templates, name):
 def select(templates, args, specs, selection):
     name = getattr(args, "network", None) or "isolated"
     item = profile(templates, name)
-    names = list(item.get("services", [])) + list(getattr(args, "services", None) or ())
+    names = list(item.get("services", []))
+    for ref in getattr(args, "services", None) or ():
+        key, sep, digest = ref.partition("@")
+        if sep and (key not in specs or specs[key]["image"].split("@")[1] != digest):
+            raise UserError("Expected the current approved image digest")
+        names.append(key)
     if names:
-        selection(specs, names)
+        selection(specs, names, error=UserError)
     ports = [p for n in names for p in specs[n]["ports"]]
     variables = {key for n in names for key in specs[n].get("worker", {})}
     for key, row in item.get("fixtures", {}).items():
         ports.append(row["port"])
         if key.upper() + "_URL" in variables:
-            raise ValueError("Fixture conflicts with a service variable")
+            raise UserError("Fixture conflicts with a service variable")
     if getattr(args, "preview", None) is not None:
         if not valid_port(args.preview):
-            raise ValueError("Choose a worker HTTP port from 1024 to 65535 except 8080")
+            raise UserError("Choose a worker HTTP port from 1024 to 65535 except 8080")
         ports.append(args.preview)
     if len(set(ports)) != len(ports):
-        raise ValueError("Conflicting service, preview or fixture ports")
+        raise UserError(
+            "Conflicting service, preview or fixture ports. Choose distinct ports."
+        )
     return item, names
 
 
@@ -114,6 +206,7 @@ def available(templates):
             private_resource="resource" in item,
             services=len(item.get("services", [])),
             fixtures=len(item.get("fixtures", {})),
+            reads=list(item.get("reads", {})),
         )
     return result
 
@@ -234,12 +327,16 @@ def requests(item, files):
     return entries
 
 
+def matches(digest, data):
+    return (
+        0 < len(data) <= ITEM
+        and hashlib.new("sha256" if len(digest) == 64 else "sha512", data).hexdigest()
+        == digest
+    )
+
+
 def check(digest, data):
-    if (
-        not 0 < len(data) <= ITEM
-        or hashlib.new("sha256" if len(digest) == 64 else "sha512", data).hexdigest()
-        != digest
-    ):
+    if not matches(digest, data):
         raise ValueError("Invalid replay artifact size or digest")
 
 
@@ -258,16 +355,18 @@ def prepare(w, item, files, fetch):
     size = hits = 0
     try:
         for digest in entries:
-            if digest in reuse:
-                data = w._get("deps", reuse[digest])
+            ref = reuse.get(digest)
+            data = w.cached_dependency(ref) if ref is not None else None
+            if data is not None and matches(digest, data):
                 hits += 1
             else:
+                ref = None
                 data = fetch(digest)
-            check(digest, data)
+                check(digest, data)
             size += len(data)
             if size > LIMIT:
                 raise ValueError("Replay exceeds 128 MiB")
-            refs[digest] = reuse.get(digest) or w._put("deps", data)
+            refs[digest] = ref if ref is not None else w._put("deps", data)
         index["replay"] = dict(
             policy=policy_id(item),
             locks={n: hashlib.sha256(d).hexdigest() for n, d in files.items()},
@@ -354,6 +453,7 @@ def operator(service, templates, args, workspace):
     if args.workspace:
         cmd += ["-w", args.workspace]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        count = size = 0
         try:
             if workspace:
                 child.stdin.write(workspace)
@@ -367,24 +467,38 @@ def operator(service, templates, args, workspace):
                     raise ValueError("Unexpected artifact request")
                 data = download(*authorized.pop(digest))
                 check(digest, data)
+                count += 1
+                size += len(data)
                 child.stdin.write(frame(data))
                 child.stdin.flush()
         finally:
             child.stdin.close()
         if child.wait():
             raise SystemExit(child.returncode)
+        print(
+            f"Host preparation downloaded {count} artifacts, {size} bytes. Reused {len(authorized)}.",
+            file=sys.stderr,
+        )
 
 
-def payload(w, item, preview):
+def payload(w, item, preview, *, trace=False):
     header = dict(
         fixtures=item.get("fixtures", {}), preview=preview, locks={}, kinds={}
     )
     blobs = bytearray()
+    if trace:
+        header["network_trace"] = True
+        print(
+            "Network trace in memory only. Fixture events at /_cell/trace. Named reads in cell inspect.",
+            file=sys.stderr,
+        )
+    if item.get("reads"):
+        header["reads"] = list(item["reads"])
     if item.get("dependencies") or "resource" in item:
         saved = w._index().get("replay", {})
         if saved.get("policy") != policy_id(item):
-            raise ValueError(
-                "Missing or changed network snapshot. Run cell workspace prepare first."
+            raise UserError(
+                "Missing or changed network snapshot. Run cell workspace prepare NAME DIR with the same --network profile."
             )
         header.update(locks=saved["locks"], kinds=saved["kinds"])
         for d in header["kinds"]:
@@ -394,7 +508,8 @@ def payload(w, item, preview):
                 raise ValueError("Replay exceeds quota")
             blobs.extend(frame(data))
     print(
-        f"Offline replay: {len(header['kinds'])} artifacts, {len(header['fixtures'])} HTTP fixtures. No live upstream.",
+        f"Offline replay: {len(header['kinds'])} artifacts, {len(header['fixtures'])} local fixtures."
+        + ("" if item.get("reads") else " No live upstream."),
         file=sys.stderr,
     )
     return frame(json.dumps(header, ensure_ascii=False).encode()) + blobs

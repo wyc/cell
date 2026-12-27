@@ -81,6 +81,27 @@ class Management(unittest.TestCase):
     def command(self, *args):
         return cli["dispatch"](cli["parse"](list(args)))
 
+    def test_missing_incognito_cell_fails_before_start_without_creating_it(self):
+        shutil.copy(ROOT / "templates/networks.json", self.templates)
+        for mode in (["--shell"], ["--exec", "true"]):
+            with (
+                self.subTest(mode=mode),
+                self.assertRaisesRegex(
+                    cli["CellConfigError"],
+                    "No cell named absent.*Incognito requires an existing cell.*cell ls.*cell new absent",
+                ),
+            ):
+                self.command(
+                    "run", "absent", "--network", "staging", "--incognito", *mode
+                )
+        with self.assertRaisesRegex(
+            cli["CellConfigError"], "No cell named absent.*cell ls"
+        ):
+            self.command("inspect", "absent")
+        self.assertFalse((self.root.parent / "absent").exists())
+        self.lima.assert_not_called()
+        self.state.assert_not_called()
+
     def test_default_list_uses_one_inventory_and_shows_disposable_session(self):
         peer = self.root.parent / "peer"
         peer.mkdir()
@@ -319,6 +340,29 @@ class Management(unittest.TestCase):
         self.assertEqual(cli["clone_source"](self.config, inv), cli["BASE"])
         self.command("image", "prepare", "demo", "--clear")
         self.assertFalse(path.exists())
+
+    def test_prepared_services_and_distinct_worker_configurations(self):
+        inv, path = self.seed_inventory()
+        self.command("image", "prepare", "demo")
+        other = dict(self.config, resources=res.DEFAULT)
+        cli["prepare_image"](self.root, other, False)
+        self.assertNotEqual(cli["clone_source"](other, inv), path.name)
+        self.assertEqual(cli["clone_source"](self.config, inv), path.name)
+        selected = dict(self.config, _image_set="1" * 64, _service_boot=True)
+        with patch.dict(env, stage_services=Mock()) as scope:
+            cli["prepare_image"](self.root, selected, False, ("snapshot",))
+            scope["stage_services"].assert_called_once_with(
+                cli["private_vm"](self.root, selected), ("snapshot",), prime=True
+            )
+        name = cli["clone_source"](selected, inv)
+        self.assertNotEqual(name, path.name)
+        self.assertTrue(selected["_images_ready"])
+        mismatch = dict(self.config, _image_set="2" * 64)
+        self.assertEqual(cli["clone_source"](mismatch, inv), path.name)
+        self.assertNotIn("_images_ready", mismatch)
+        cli["prepare_image"](self.root, selected, True, ("snapshot",))
+        self.assertNotIn(name, inv)
+        self.assertTrue(path.exists())
 
     def test_template_reuse_with_mount_and_cache_invalidation(self):
         inv, path = self.seed_inventory()
@@ -943,8 +987,15 @@ class Management(unittest.TestCase):
             + '" ] || exit 2\nprintf demo\n'
         )
         tool.chmod(0o700)
-        with patch.object(shutil, "which", return_value=str(tool)):
+        with (
+            patch.object(shutil, "which", return_value=str(tool)),
+            contextlib.redirect_stderr(io.StringIO()) as progress,
+        ):
             wb.pull(service, self.templates, "purple", "ghcr.io/demo/worker")
+            self.assertIn("Layer 1/1", progress.getvalue())
+            self.assertIn("4 B total", progress.getvalue())
+            self.assertIn("Image ready", progress.getvalue())
+            self.assertNotIn("ghcr.io", progress.getvalue())
             self.assertEqual(
                 output.read_bytes(), self.new.encode() + self.layer + b"DONE"
             )

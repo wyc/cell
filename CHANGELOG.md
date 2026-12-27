@@ -1,11 +1,27 @@
 # Cell releases
 
-## Cell 4.32.0-rc.2 · Unreleased
+## Cell 4.32.0-rc.2 · 2026-12-27
 
+The [macOS release gate and Linux development gate](docs/RELEASE.md#rc2-results) passed. Linux remains experimental.
+
+- Reuse [prepared public OCI images](docs/DEVELOPMENT.md#prepare-a-set-of-service-images-on-macos) on macOS. Preboot with an existing encrypted disk locked until a matching session claims it. Check independent Compose service probes concurrently.
+- Test acknowledged Redis and PostgreSQL writes across forced shutdown and replacement on macOS and Linux. Use `--temporary-services` to discard service data while keeping a normal worker cache.
+- Add GCC, G++, binutils and native headers in [Purple 0.2.0](images/purple/README.md). Existing cells keep their pinned image.
+
+- Show registry waits, layer sizes, transfer progress and elapsed time during `cell image pull`. Service pulls also summarize cache reuse. Progress goes to stderr.
+- Add optional [bounded network tracing](docs/NETWORK-PROFILES.md#trace-a-network-profile) for offline HTTP and HTTPS fixtures and fixed broker reads. The recent decisions stay in memory.
+- Explain missing cells, invalid options and network preparation errors in incognito. Report the failing session stage even after cleanup starts. See [troubleshooting](docs/CLI.md#if-a-run-fails).
+- Run an [offline HTTPS site](docs/NETWORK-PROFILES.md#emulate-a-website-over-https) with `cell run NAME --network staging --shell`. Use exact routes, delayed responses and worker-local counters with a temporary test CA.
+- Review network and service selections with `cell run NAME --plan`. Choose the installed `data` group or explicitly import a [limited Compose file](docs/NETWORK-PROFILES.md#select-services-from-compose).
+- Allow administrator-defined [fixed HTTPS reads](docs/NETWORK-PROFILES.md#live-https-reads) in saved sessions. Show live usage and denials in `cell inspect`. All shipped profiles keep live reads disabled.
+- Save and resume editable projects after case-only renames and file-to-directory changes in either direction. Direct temporary build files to `/scratch`.
+- Repair missing and damaged package artifacts during explicit preparation. Offline launches still require a verified local copy.
+- Distinguish service startup, forced shutdown and next-session failures. Check the Linux host listener even if the private relay exchange fails.
 - On a forced stop, end host renewal and dispose of the VM without asking the guest to unmount under a running worker. Normal exits still verify guest cleanup.
 - Require the development pilot in full macOS qualification and add a separate Linux KVM development check. Inspect the live profile, services, preview and startup checks with `cell inspect NAME`.
 - Pilot [network profiles](docs/NETWORK-PROFILES.md) with workspace-scoped Cargo and npm replay, pinned credentialed downloads, HTTP fixtures and a text-only local preview. macOS and nested Linux pilots passed the preview and outage checks and installed a pinned public npm package in two fresh offline workers each. Two fresh Purple VMs on macOS compiled a Rust library with a pinned crate offline. The authenticated HTTPS test used a synthetic token.
-- Prepare approved [OCI services](docs/DEPENDENCY-REPLAY.md) in the workspace and import their verified images into each disposable VM.
+- Add optional [encrypted workspace disks](docs/DEVELOPMENT.md#encrypted-workspace-disk) for `/data`, worker caches and service volumes. Normal service runs enable the disk. Incognito never attaches it. Portable backups exclude disk contents.
+- Prepare approved [OCI services](docs/DEPENDENCY-REPLAY.md) in the workspace and verify their identities before starting containers in each disposable VM.
 - Keep supervised sessions running across the 24-hour boundary, including incognito, shell and command runs. Preserve the five-minute guest lease and rearm the independent backup timer on renewal.
 - Check timer reactivation in `cell test egress NAME` and clarify which cleanup action was unconfirmed.
 - Move detailed instructions into the [operator guide](docs/GUIDE.md). Start with a model-free example in the [README](README.md).
@@ -383,6 +399,10 @@ Install with `sudo ./setup-host.sh` between sessions. Workspace schema 3 and the
 The first numbered release following the `cell 3` pilots adds filtered read-only directory input and exact output selection for incognito sessions. See [directory review](images/purple/BUILD.md#review-a-directory) for commands and limits. The persisted Cell schema remains 3.
 
 Update the host between sessions with `sudo ./setup-host.sh`. Existing v3 pilots keep their VM disks, workspace state, provider selection and image pins. Cell stages the updated guest tools on the next launch. This change needs no Ubuntu or Purple rebuild. Signed installations still require approval of changed runtime files.
+
+## Purple 0.2.0 · 2026-12-26
+
+The local preview adds GCC 13, G++, GNU binutils, pkg-config and headers for OpenSSL, SQLite and zlib. The amd64 and arm64 images reproduced offline with OCI index `sha256:ad49a20bb5b272ac40dcb9ecac4ecbf010b0cf6a2dfb8e2e2270b37ebd6d24f3`. The arm64 Lima test linked and ran a C++ program using a C library and a Rust binary with an offline Cargo build script. Native amd64 execution is pending. Existing cells keep their previous pins.
 
 ## Purple 0.1.0 · 2026-12-19
 

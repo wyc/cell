@@ -6,6 +6,8 @@ The service keeps empty coordination files under `logs/locks`. A stop request us
 
 ## What crosses the boundary
 
+Incognito never attaches the [encrypted workspace disk](DEVELOPMENT.md#encrypted-workspace-disk). The worker has no `/data` and selected databases start with temporary storage. Explicitly selected replay inputs and service images can still come from a saved cache. A [prepared macOS template](DEVELOPMENT.md#prepare-a-set-of-service-images-on-macos) can retain unpacked public image layers after the session. Clearing the workspace does not clear that shared template.
+
 With `--shell` or `--exec`, Cell starts no inference service and requests no model key. Commands and results can still appear in host command history, process listings or terminal recordings. Redirected output persists wherever the caller writes it.
 
 For AI runs, Incognito skips persistent workspace restrictions. Unattested hosted APIs require `--allow-unattested` and confirmation in a terminal every time. A failed NEAR verification never switches providers. See [workspace inference policy](PROVIDERS.md#workspace-inference-policy).

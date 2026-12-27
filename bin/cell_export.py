@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 
+from cell_cli import ArgumentParser
 from cell_labels import validate_label
 from cell_store import MAX_BLOB, SHA, clean
 
@@ -31,7 +32,7 @@ DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 def parse(argv, once):
-    p = argparse.ArgumentParser(
+    p = ArgumentParser(
         prog="cell export",
         allow_abbrev=False,
         usage="cell export NAME [SOURCE] DEST [OPTIONS] | cell export NAME --list",

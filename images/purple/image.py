@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import shutil
 import subprocess
@@ -52,6 +53,35 @@ CACHE = OUT / "cache"
 IMAGE = "sec-purple-preview"
 LAYERS = ("core", "scanners", "tools", "rust", "nightly")
 UTILS = {"make", "ninja-build", "openssl", "sqlite3", "python3-cbor2", "gh", "cosign"}
+NOTICES = {"binutils-common", "gcc-13-base", "gcc-14-base"}
+DEV_LIBS = {
+    "libc6-dev": "libc6",
+    "libcrypt-dev": "libcrypt1",
+    "libsqlite3-dev": "libsqlite3-0",
+    "libssl-dev": "libssl3t64",
+    "zlib1g-dev": "zlib1g",
+}
+BINUTILS = "ar as ld nm objcopy objdump ranlib readelf size strings strip".split()
+
+
+def native_packages(arch):
+    suffix = ARCHES[arch][0].replace("_", "-")
+    drivers = {
+        f"{tool}-{suffix}" for tool in ("gcc-13", "g++-13", "cpp-13", "binutils")
+    }
+    libraries = set(
+        """
+        libasan8 libatomic1 libbinutils libcc1-0 libctf-nobfd0 libctf0 libgcc-13-dev
+        libgomp1 libgprofng0 libhwasan0 libisl23 libitm1 libjansson4 liblsan0 libmpc3
+        libmpfr6 libpkgconf3 libsframe1 libstdc++-13-dev libtsan2 libubsan1
+        linux-libc-dev pkgconf-bin
+    """.split()
+    )
+    if arch == "amd64":
+        libraries.add("libquadmath0")
+    return drivers | libraries | NOTICES | DEV_LIBS.keys()
+
+
 STABLE = {
     "rustc",
     "cargo",
@@ -103,11 +133,28 @@ def inputs():
         host = "archive.ubuntu.com" if arch == "amd64" else "ports.ubuntu.com"
         check(
             groups.keys() == {"tools", "rust", "nightly"}
-            and groups["tools"].keys() == UTILS
+            and groups["tools"].keys() == UTILS | native_packages(arch)
             and groups["rust"].keys() == STABLE
             and groups["nightly"].keys() == NIGHTLY_PARTS,
             "Incomplete tools lock",
         )
+        core = doc["architectures"][arch]["core"]
+        for dev, runtime in DEV_LIBS.items():
+            check(
+                groups["tools"][dev]["version"] == core[runtime]["version"],
+                f"Mismatched {dev} and {runtime} for {arch}",
+            )
+        for name in native_packages(arch):
+            spec = groups["tools"][name]
+            path = urlsplit(spec["url"]).path
+            pool = "/ubuntu" if arch == "amd64" else "/ubuntu-ports"
+            check(
+                path.startswith(pool + "/pool/main/")
+                and PurePosixPath(path).name.startswith(name + "_")
+                and path.endswith((f"_{arch}.deb", "_all.deb"))
+                and re.fullmatch("[0-9a-f]{64}", spec["release"]),
+                f"Invalid native package {name} for {arch}",
+            )
         groups["manifests"] = {
             name: extra[name] for name in ("rust_manifest", "nightly_manifest")
         }
@@ -317,16 +364,158 @@ esac
 """
 
 
+def native_link(path, target, lib, gcc):
+    """Represent Debian library links without parent or absolute OCI targets."""
+    error = f"Unexpected native link {path}"
+    if "/" not in target:
+        check(target not in ("", ".", "..") and clean(target) == target, error)
+        return 0o777, target
+
+    dest = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    if dest.startswith("/lib/"):
+        dest = "usr" + dest
+    elif dest.startswith("/usr/"):
+        dest = dest[1:]
+    directory, soname = posixpath.split(dest)
+    check(
+        directory == lib.rstrip("/")
+        and re.fullmatch(r"lib[\w+.-]+\.so\.[0-9.]+", soname),
+        error,
+    )
+    if posixpath.dirname(path) == directory:
+        return 0o777, soname
+    # GCC's development links point up into the runtime directory. A GNU
+    # linker script preserves the lookup without exposing a traversing link.
+    check(path.startswith(gcc) and path.endswith(".so"), error)
+    return 0o644, f"INPUT ( /{dest} )\n".encode()
+
+
+def native_files(name, data, arch):
+    """Read only the native build sysroot. Never run dpkg or resolve a host path."""
+    triplet = ARCHES[arch][0]
+    lib = f"usr/lib/{triplet}/"
+    gcc = f"usr/lib/gcc/{triplet}/13/"
+    helpers = f"usr/libexec/gcc/{triplet}/13/"
+    drivers = {"gcc-13", "g++-13", "cpp-13", "ld.bfd", *BINUTILS}
+    commands = {f"usr/bin/{triplet}-{tool}" for tool in drivers}
+    commands.add("usr/bin/pkgconf")
+    with tarfile.open(fileobj=io.BytesIO(deb_payload(data)), mode="r:*") as tar:
+        for item in tar:
+            p = clean(item.name)
+            if item.isdir():
+                continue
+            if p.startswith("lib/"):
+                p = "usr/" + p
+            if p.startswith("usr/share/doc/") and p.endswith("/copyright"):
+                # Some -dev packages reference the runtime's existing notice.
+                if item.issym():
+                    continue
+            elif name in NOTICES:
+                continue
+            elif (
+                p not in commands
+                and not p.startswith(
+                    (
+                        "usr/include/",
+                        gcc,
+                        helpers,
+                        lib + "pkgconfig/",
+                        lib + "ldscripts/",
+                    )
+                )
+                and not (
+                    posixpath.dirname(p) == lib.rstrip("/")
+                    and (".so" in p or p.endswith((".o", ".a")))
+                )
+            ):
+                continue
+            if item.issym() and p == gcc + "liblto_plugin.so":
+                # GCC loads this plugin with dlopen. Materialize the exact
+                # helper from this archive instead of emitting a parent link.
+                plugin = helpers + "liblto_plugin.so"
+                check(
+                    item.linkname == posixpath.relpath(plugin, gcc),
+                    f"Unexpected native link {p}",
+                )
+                matches = [m for m in tar.getmembers() if clean(m.name) == plugin]
+                check(len(matches) == 1 and matches[0].isfile(), f"Invalid {plugin}")
+                body = tar.extractfile(matches[0]).read()
+                elf(body, arch, plugin)
+                yield p, 0o644, body
+                continue
+            if item.issym():
+                yield p, *native_link(p, item.linkname, lib, gcc)
+                continue
+            check(item.isfile() or item.islnk(), f"Unexpected native member {p}")
+            body = tar.extractfile(item).read()
+            executable = p in commands or (
+                p.startswith((helpers, gcc)) and item.mode & 0o111
+            )
+            if executable or body.startswith(b"\x7fELF"):
+                elf(body, arch, p)
+            yield p, 0o755 if executable else 0o644, body
+
+
+def native_aliases(tree, arch):
+    # Ubuntu normally creates these through metapackages and update-alternatives.
+    triplet = ARCHES[arch][0]
+    aliases = {"pkg-config": "pkgconf"}
+    for tool, alias in (("gcc", "cc"), ("g++", "c++"), ("cpp", "cpp")):
+        for cmd in (alias, tool, tool + "-13", triplet + "-" + tool):
+            aliases[cmd] = f"{triplet}-{tool}-13"
+    for tool in BINUTILS:
+        aliases[tool] = f"{triplet}-{tool}"
+    if tree.get(f"usr/bin/{triplet}-ld.bfd", (None,))[0] == 0o755:
+        aliases["ld"] = f"{triplet}-ld.bfd"
+    for cmd, target in aliases.items():
+        path = "usr/bin/" + target
+        check(
+            path in tree
+            and tree[path][0] == 0o755
+            and isinstance(tree[path][1], bytes),
+            f"Missing native executable {target}",
+        )
+        tree["usr/bin/" + cmd] = (0o777, target)
+
+
+def check_sysroot(tree, arch):
+    # The guest smoke test runs on the native architecture only. Check both
+    # targets for the internal programs and inputs a Linux link requires.
+    triplet = ARCHES[arch][0]
+    gcc = f"gcc/{triplet}/13"
+    for tool in ("cc1", "cc1plus", "collect2"):
+        check(
+            any(
+                tree.get(f"usr/{root}/{gcc}/{tool}", (None,))[0] == 0o755
+                for root in ("lib", "libexec")
+            ),
+            f"Missing compiler helper {tool} for {arch}",
+        )
+    for directory, names in (
+        ("usr/include", ("stdio.h", "openssl/crypto.h", "sqlite3.h", "zlib.h")),
+        (f"usr/lib/{gcc}", ("crtbeginS.o", "crtendS.o", "libgcc.a", "libstdc++.so")),
+        (
+            f"usr/lib/{triplet}",
+            ("Scrt1.o", "crti.o", "crtn.o", "libc.so", "libc_nonshared.a"),
+        ),
+        (f"usr/lib/{triplet}/pkgconfig", ("openssl.pc", "sqlite3.pc", "zlib.pc")),
+    ):
+        for name in names:
+            check(f"{directory}/{name}" in tree, f"Missing {name} for {arch}")
+
+
 def tool_tree(arch, group, packages):
     tree = {}
+    native = native_packages(arch) if group == "tools" else set()
     for name, spec in sorted(packages.items()):
         data = (CACHE / spec["sha256"]).read_bytes()
         check(sha(data) == spec["sha256"], f"Changed input {name}")
-        files = (
-            utility_files(name, data, arch)
-            if group == "tools"
-            else rust_files(name, spec, data, arch)
-        )
+        if name in native:
+            files = native_files(name, data, arch)
+        elif group == "tools":
+            files = utility_files(name, data, arch)
+        else:
+            files = rust_files(name, spec, data, arch)
         count = 0
         for path, mode, body in files:
             check(
@@ -338,10 +527,12 @@ def tool_tree(arch, group, packages):
                 "Invalid whiteout",
             )
             tree[path] = (mode, body)
-            if "/share/doc/" not in path:
+            if name in NOTICES or "/share/doc/" not in path:
                 count += 1
         check(count, f"No payload for {name}")
     if group == "tools":
+        native_aliases(tree, arch)
+        check_sysroot(tree, arch)
         for exe in ("make", "ninja", "sqlite3", "openssl", "gh", "cosign"):
             check("usr/bin/" + exe in tree, f"Missing utility {exe}")
         check(

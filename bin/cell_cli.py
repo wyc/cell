@@ -1,12 +1,113 @@
 """Public command paths. Both sides of the operator boundary use the same routing."""
 
+import argparse
+import errno
 import json
 import os
 import stat
+import subprocess
 import time
 
 # Outside the valid cell name space, including on case-insensitive volumes.
 NEAR_DEFAULT = "_near"
+
+
+class ArgumentParser(argparse.ArgumentParser):
+    """Never echo unknown argv, prompts or rejected values into diagnostics."""
+
+    def error(self, text):
+        if text.startswith("the following arguments are required:"):
+            detail = text
+        elif text.startswith("argument ") and ":" in text:
+            option, _, explanation = text.partition(":")
+            detail = (
+                option
+                + ": "
+                + (
+                    explanation.strip()
+                    if explanation.startswith(" expected ")
+                    else "invalid value or conflicting options"
+                )
+            )
+        else:
+            detail = "unexpected or ambiguous arguments"
+        super().error(f"{message(detail)}. Run {self.prog} --help.")
+
+
+class UserError(ValueError):
+    """Reviewed CLI advice safe even in private mode. Never include payloads."""
+
+
+class UsageError(UserError):
+    """Invalid options detected before starting a session."""
+
+
+def message(text):
+    """Render diagnostics on one line without terminal control sequences."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text[:512])[:512]
+
+
+_PHASE_HINTS = {
+    "Preparing": "Check cell inspect NAME before starting another session.",
+    "Boot and SSH": "Check cell inspect NAME and cell system doctor.",
+    "Isolation and tool checks": "Run cell test egress NAME with the cell stopped.",
+    "Starting gateway": "Check the model configuration with cell inspect NAME.",
+    "In session": "Check cell inspect NAME for session and inference status.",
+    "Cleanup": "Run cell inspect NAME to confirm shutdown.",
+    "Checking mounts": "Check the mount paths and Cell account permissions.",
+    "Checking workspace": "With the cell stopped, run cell workspace recovery NAME.",
+    "Cloning VM": "Check free disk space and the prepared image.",
+    "Staging files": "Check input size and temporary space.",
+    "Restoring chats": "Check cell workspace recovery NAME before retrying.",
+    "Offline shell": "Check cell inspect NAME and the terminal connection.",
+    "Offline command": "Check cell inspect NAME and the worker image.",
+    "Saving workspace": "Check cell workspace recovery NAME before reopening.",
+    "Checking outbox": "Check cell workspace recovery NAME before exporting.",
+    "Waiting for repair": "Review the last save warning before reopening.",
+    "Starting services": "Review the selected services with cell run NAME --plan.",
+    "Opening encrypted storage": "Check the workspace key and available storage.",
+}
+
+
+def failure(exc, *, private=False, stage=None):
+    """Only trusted errors can supply text in private mode."""
+    if isinstance(exc, UserError):
+        return message(str(exc))
+    phase = getattr(exc, "_cell_phase", None)
+    if isinstance(exc, (subprocess.TimeoutExpired, TimeoutError)):
+        reason = "Timed out."
+    elif isinstance(exc, subprocess.CalledProcessError):
+        reason = f"Helper exited with status {exc.returncode}."
+    elif isinstance(exc, PermissionError):
+        reason = (
+            "Permission denied. Check file access and directory traversal permissions."
+        )
+    elif isinstance(exc, FileNotFoundError):
+        reason = "Required file or program missing. Check the path and installation."
+    elif isinstance(exc, NotADirectoryError):
+        reason = "Expected a directory. Check the path."
+    elif isinstance(exc, FileExistsError):
+        reason = "Destination exists. Choose a new path."
+    elif isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        reason = "Storage full or quota reached. Free space before retrying."
+    elif isinstance(exc, OSError) and exc.errno == errno.EROFS:
+        reason = "Storage is read-only. Check the destination."
+    elif isinstance(exc, (EOFError, BrokenPipeError, ConnectionError)):
+        reason = "Connection or input stream closed unexpectedly."
+    elif isinstance(exc, (json.JSONDecodeError, UnicodeError)):
+        reason = "Invalid data format or text encoding."
+    elif not private and type(exc) is ValueError and str(exc).strip():
+        reason = message(str(exc))
+    elif phase in _PHASE_HINTS:
+        reason = "Operation failed."
+    else:
+        reason = "Operation failed. Run cell system doctor to check the installation."
+    if phase in _PHASE_HINTS:
+        return f"{phase}. {reason} {_PHASE_HINTS[phase]}"
+    if stage:
+        return f"{stage}. {reason}"
+    return reason
+
 
 DAILY = {
     "run NAME [PROMPT]": "Resume a project or run one task",

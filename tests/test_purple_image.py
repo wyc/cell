@@ -213,6 +213,127 @@ class PurpleImage(unittest.TestCase):
             subprocess.run([cargo, "+nightly"], capture_output=True).returncode, 0
         )
 
+    def test_native_compiler_aliases_both_architectures(self):
+        for arch, (triplet, _) in api["ARCHES"].items():
+            names = api["native_packages"](arch)
+            self.assertIn("gcc-13-" + triplet.replace("_", "-"), names)
+            self.assertEqual("libquadmath0" in names, arch == "amd64")
+            commands = {
+                f"usr/bin/{triplet}-{name}": elf(arch)
+                for name in ("gcc-13", "g++-13", "cpp-13", "ld.bfd", *api["BINUTILS"])
+            }
+            commands["usr/bin/pkgconf"] = elf(arch)
+            commands["usr/bin/unrelated"] = elf(arch)
+            commands["etc/loader.conf"] = b"ignored"
+            files = api["native_files"]("example", deb(commands), arch)
+            tree = {p: (mode, body) for p, mode, body in files}
+            self.assertNotIn("usr/bin/unrelated", tree)
+            self.assertNotIn("etc/loader.conf", tree)
+            api["native_aliases"](tree, arch)
+            for alias, target in {
+                "cc": f"{triplet}-gcc-13",
+                "c++": f"{triplet}-g++-13",
+                "ld": f"{triplet}-ld.bfd",
+                "pkg-config": "pkgconf",
+            }.items():
+                self.assertEqual(tree["usr/bin/" + alias], (0o777, target))
+                self.assertEqual(tree["usr/bin/" + target], (0o755, elf(arch)))
+            del tree[f"usr/bin/{triplet}-gcc-13"]
+            with self.assertRaisesRegex(ValueError, "Missing native executable"):
+                api["native_aliases"](tree, arch)
+
+    def test_lto_plugin_is_an_in_archive_elf_copy(self):
+        for arch, (triplet, _) in api["ARCHES"].items():
+            suffix = f"gcc/{triplet}/13/liblto_plugin.so"
+            alias, source = "usr/lib/" + suffix, "usr/libexec/" + suffix
+            link = "../../../../libexec/" + suffix
+            pkg = deb({alias: link, "./" + source: elf(arch)})
+            tree = {p: (m, b) for p, m, b in api["native_files"]("gcc", pkg, arch)}
+            self.assertEqual(tree[alias], (0o644, elf(arch)))
+            self.assertEqual(tree[alias][1], tree[source][1])
+            for files in (
+                {alias: link},
+                {alias: link, source: "other.so"},
+                {alias: link, source: b"not an ELF"},
+                {alias: "/usr/libexec/" + suffix, source: elf(arch)},
+            ):
+                with self.assertRaises(ValueError):
+                    list(api["native_files"]("gcc", deb(files), arch))
+
+    def test_native_development_links_stay_inside_image(self):
+        lib = "usr/lib/aarch64-linux-gnu/"
+        gcc = "usr/lib/gcc/aarch64-linux-gnu/13/"
+        pkg = deb(
+            {
+                gcc + "libstdc++.so": "../../../aarch64-linux-gnu/libstdc++.so.6",
+                lib + "libcrypt.so": "/lib/aarch64-linux-gnu/libcrypt.so.1",
+                lib + "libssl.so": "libssl.so.3",
+                "usr/include/sample.h": b"header",
+            }
+        )
+        tree = {
+            p: (mode, b) for p, mode, b in api["native_files"]("example", pkg, "arm64")
+        }
+        self.assertEqual(
+            tree[gcc + "libstdc++.so"],
+            (0o644, b"INPUT ( /usr/lib/aarch64-linux-gnu/libstdc++.so.6 )\n"),
+        )
+        self.assertEqual(tree[lib + "libcrypt.so"], (0o777, "libcrypt.so.1"))
+        self.assertEqual(tree[lib + "libssl.so"], (0o777, "libssl.so.3"))
+        self.assertEqual(tree["usr/include/sample.h"], (0o644, b"header"))
+        for target in (
+            "/etc/passwd",
+            "../escape",
+            "..",
+            "../../../x86_64-linux-gnu/libgcc_s.so.1",
+        ):
+            with self.assertRaisesRegex(ValueError, "Unexpected native link"):
+                list(
+                    api["native_files"](
+                        "example", deb({gcc + "libx.so": target}), "arm64"
+                    )
+                )
+        with self.assertRaisesRegex(ValueError, "Expected linux/arm64 ELF"):
+            list(
+                api["native_files"](
+                    "example", deb({gcc + "cc1": elf("amd64")}), "arm64"
+                )
+            )
+
+    def test_native_sysroot_requires_pie_startup_objects(self):
+        for arch, (triplet, _) in api["ARCHES"].items():
+            tree = {
+                f"usr/libexec/gcc/{triplet}/13/{name}": (0o755, elf(arch))
+                for name in ("cc1", "cc1plus", "collect2")
+            }
+            for directory, files in (
+                ("include", "stdio.h openssl/crypto.h sqlite3.h zlib.h"),
+                (
+                    f"lib/gcc/{triplet}/13",
+                    "crtbeginS.o crtendS.o libgcc.a libstdc++.so",
+                ),
+                (f"lib/{triplet}", "crti.o crtn.o libc.so libc_nonshared.a"),
+                (f"lib/{triplet}/pkgconfig", "openssl.pc sqlite3.pc zlib.pc"),
+            ):
+                for name in files.split():
+                    tree[f"usr/{directory}/{name}"] = (0o644, b"fixture")
+            with self.assertRaisesRegex(ValueError, "Missing Scrt1.o"):
+                api["check_sysroot"](tree, arch)
+            tree[f"usr/lib/{triplet}/Scrt1.o"] = (0o644, elf(arch))
+            api["check_sysroot"](tree, arch)
+
+    def test_native_headers_must_match_runtime(self):
+        lock = json.loads(api["TOOLS_LOCK"].read_bytes())
+        spec = lock["architectures"]["arm64"]["tools"]["libc6-dev"]
+        spec["version"] = "0"
+        path = self.tmp / "tools.lock.json"
+        path.write_text(json.dumps(lock))
+        with (
+            patch.dict(api, TOOLS_LOCK=path),
+            self.assertRaisesRegex(ValueError, "Mismatched libc6-dev"),
+        ):
+            api["inputs"]()
+
     def test_tools_have_catalog_sources(self):
         lock = api["inputs"]()
         catalog = (ROOT / "images/purple/CATALOG.md").read_text()

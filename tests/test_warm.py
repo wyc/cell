@@ -143,6 +143,44 @@ class Warm(unittest.TestCase):
             self.check.assert_called_with(target, self.c)
         self.assertEqual(self.inv, {"cell-purple": "Stopped"})
 
+    def test_service_standby_exact_selection_and_no_launch(self):
+        c = dict(self.c, _service_boot=True, _image_set="a" * 64)
+        prime = Mock()
+        with patch.dict(env, stage_services=prime):
+            cli["preboot"](self.root, c, ("snapshot",))
+            prime.assert_called_once_with(
+                cli["private_vm"](self.root, c), ("snapshot",), prime=True
+            )
+            with cli["execution_vm"](self.root, c):
+                self.assertTrue(c["_images_ready"])
+                self.assertEqual(self.start.call_count, 1)
+            cli["preboot"](
+                self.root,
+                dict(self.c, _service_boot=True, _image_set="b" * 64),
+                ("snapshot",),
+            )
+            with cli["execution_vm"](self.root, self.c):
+                self.assertNotIn("_images_ready", self.c)
+                self.assertEqual(self.start.call_count, 3)
+        self.assertFalse(self.clone_dir.exists())
+
+    def test_standby_volume_checked_before_claim_and_detached_after_stop(self):
+        disk = Mock(new=False)
+        disk.binding.return_value = ["fixture", "d0000000000", 1, 2]
+        disk.attach.return_value = contextlib.nullcontext()
+        c = dict(self.c, _volume=disk)
+        with patch.object(cli["cell_volume"], "recover") as recover:
+            cli["preboot"](self.root, c)
+            disk.attach.assert_called_once_with(standby=True)
+            disk.open.assert_not_called()
+            with cli["execution_vm"](self.root, c):
+                self.assertEqual(disk.check_standby.call_count, 2)
+                recover.assert_not_called()
+            recover.assert_called_once_with(self.home, self.root)
+        self.assertFalse(self.clone_dir.exists())
+        with self.assertRaisesRegex(ValueError, "Incognito"):
+            cli["parse"](["system", "warm", "purple", "--volume", "--incognito"])
+
     def test_normal_run_consumes_one_clean_boot(self):
         self.warm()
         with cli["execution_vm"](self.root, self.c):

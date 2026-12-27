@@ -141,6 +141,8 @@ Run `cell image build --verify`, `cell image load DIRECTORY` and `cell image ver
 
 ## Recovery drill
 
+This drill covers the checkpointed workspace. Portable backups omit the [encrypted workspace disk](DEVELOPMENT.md#encrypted-workspace-disk). For disk-backed projects, also take an application backup of important data in `/data` and service volumes. Verify restoration in a separate workspace before relying on it. VM snapshots and rollback are disabled for cells with a workspace disk.
+
 Use a stopped synthetic cell with a small workspace. Set restrictive permissions and use new file names. Keep copies and passphrases in separate protected locations.
 
 ```sh

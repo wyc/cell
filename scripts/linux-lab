@@ -79,11 +79,14 @@ if [[ ${1:-standard} == development ]]; then
   GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org go install oras.land/oras/cmd/oras@v1.3.0
   /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_oci_cache.py
   /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_development.py
+  /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_volume.py
+  /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_environment.py
   cell image build --services
   ./scripts/check-development --services
 elif [[ ${1:-standard} == network ]]; then
   sudo apt-get install -y -qq --no-install-recommends git
   /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_replay.py -k authenticated
+  /opt/cell/venv/bin/python -IB -m unittest discover -s tests -p test_fixture_tls.py
   cell image build
   ./scripts/check-development --network --packages npm
 else

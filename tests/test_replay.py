@@ -179,6 +179,50 @@ r.receive(w,{'dependencies':True})
         with self.assertRaises(ValueError):
             replay.payload(self.w, self.item, None)
 
+    def test_explicit_preparation_repairs_only_bad_artifacts(self):
+        expected = self.snapshot()
+        for damage, digest in (
+            ("missing", self.sha),
+            ("truncated", self.sri.hex()),
+            ("changed", self.sha),
+        ):
+            with self.subTest(damage=damage):
+                old = self.w._index()
+                refs = old["replay"]["blobs"]
+                path = self.w.path / "objects" / refs[digest][0]
+                if damage == "missing":
+                    path.unlink()
+                elif damage == "truncated":
+                    path.write_bytes(b"")
+                else:
+                    raw = path.read_bytes()
+                    path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+                with self.assertRaises((ValueError, FileNotFoundError)):
+                    replay.payload(self.w, self.item, None)
+                with self.assertRaisesRegex(ValueError, "digest"):
+                    replay.prepare(
+                        self.w, self.item, self.files, lambda _: b"incorrect"
+                    )
+                self.assertEqual(old, self.w._index())
+                fetch = Mock(side_effect=self.registry.__getitem__)
+                replay.prepare(self.w, self.item, self.files, fetch)
+                fetch.assert_called_once_with(digest)
+                new = self.w._index()["replay"]["blobs"]
+                self.assertEqual([d for d in refs if new[d] != refs[d]], [digest])
+                self.assertEqual(replay.payload(self.w, self.item, None), expected)
+                self.assertFalse(path.exists())
+
+    def test_repair_refuses_linked_artifact(self):
+        self.snapshot()
+        old = self.w._index()
+        path = self.w.path / "objects" / old["replay"]["blobs"][self.sha][0]
+        os.link(path, self.tmp / "other")
+        fetch = Mock()
+        with self.assertRaisesRegex(ValueError, "invalid workspace file"):
+            replay.prepare(self.w, self.item, self.files, fetch)
+        fetch.assert_not_called()
+        self.assertEqual(old, self.w._index())
+
     def test_package_pilots(self):
         pilot = runpy.run_path(str(ROOT / "scripts/check-development"))
         for kind, artifact in (
@@ -444,7 +488,7 @@ r.receive(Workspace(p/'demo',p/'keys','a'*32,'default'),r.profile(p,'test'))
         service = [sys.executable, "-IB", "-c", child, str(self.tmp), str(ROOT / "bin")]
         args = SimpleNamespace(network="test", name="demo", workspace=None)
 
-        def exchange(status, body):
+        def exchange(status, body, *, live=False):
             left, right = socket.socketpair()
             left.settimeout(5)
             right.settimeout(5)
@@ -489,7 +533,20 @@ r.receive(Workspace(p/'demo',p/'keys','a'*32,'default'),r.profile(p,'test'))
             ):
                 task = pool.submit(reply)
                 try:
-                    if status == 200 and body == payload:
+                    if live:
+                        import cell_reads
+
+                        rule = dict(
+                            url=profile["resource"]["url"], max_bytes=len(payload)
+                        )
+                        if status == 200 and body == payload:
+                            self.assertEqual(
+                                cell_reads.fetch(rule, token.encode()), payload
+                            )
+                        else:
+                            with self.assertRaises(ValueError):
+                                cell_reads.fetch(rule, token.encode())
+                    elif status == 200 and body == payload:
                         replay.operator(service, self.tmp, args, None)
                     else:
                         with self.assertRaises(ValueError):
@@ -498,6 +555,14 @@ r.receive(Workspace(p/'demo',p/'keys','a'*32,'default'),r.profile(p,'test'))
                     task.result()
                 connect.assert_called_once_with(("93.184.216.34", 443), timeout=10)
 
+        for status, body in [
+            (302, b"redirect"),
+            (401, b"denied"),
+            (200, token.encode()),
+            (200, payload + b"x"),
+            (200, payload),
+        ]:
+            exchange(status, body, live=True)
         exchange(302, b"redirect")
         exchange(401, b"denied")
         exchange(200, token.encode())
@@ -614,11 +679,14 @@ class Network(unittest.TestCase):
 
     def test_worker_forwarding(self):
         operator = runpy.run_path(str(ROOT / "bin/cell_opencode.py"))
-        args = cli["parse"]("run demo --network outage --preview 3000 --shell".split())
+        args = cli["parse"](
+            "run demo --network outage --trace --preview 3000 --shell".split()
+        )
         with patch("cell_key_operator.dispatch") as dispatch:
             operator["worker_handoff"](["service"], args, None)
             passed = cli["parse"](dispatch.call_args.args[1])
         self.assertEqual(passed.preview, 3000)
+        self.assertTrue(passed.network_trace)
         self.assertEqual(passed.network, "outage")
 
     def test_preview_requires_a_staged_grant(self):

@@ -14,16 +14,16 @@ setup-host.sh egress-policy.py
 bin/cell bin/near-models.json bin/cell_output.py bin/cell_export.py bin/cell_dashboard.py bin/cell-egress-test bin/cell-export-db bin/cell-incognito bin/cell-show-db
 bin/cell_assurance.py bin/cell_audit.py bin/cell_chat.py bin/cell_seed.py bin/cell_transcript.py bin/cell_checks.py
 bin/cell_ingest.py bin/cell_keys.py bin/cell_key_operator.py bin/cell_inspect.py bin/cell_labels.py bin/cell_linux.py
-bin/cell_cli.py bin/cell_prompt.py bin/cell_directory.py bin/cell_mounts.py bin/cell_bulk.py bin/cell_resources.py bin/cell_workbench.py bin/cell_oci_cache.py bin/cell_replay.py bin/cell_preview.py bin/cell_local.py bin/cell_modes.py bin/cell_network.py bin/cell_opencode.py
+bin/cell_cli.py bin/cell_prompt.py bin/cell_directory.py bin/cell_mounts.py bin/cell_bulk.py bin/cell_resources.py bin/cell_workbench.py bin/cell_pull.py bin/cell_oci_cache.py bin/cell_replay.py bin/cell_reads.py bin/cell_environment.py bin/cell_preview.py bin/cell_local.py bin/cell_modes.py bin/cell_network.py bin/cell_opencode.py
 bin/cell_providers.py bin/cell_billing.py bin/cell_quota.py bin/cell_reader.py bin/cell_recovery.py
-bin/cell_release.py bin/cell_rotation.py bin/cell_stop.py bin/cell_watchdog.py bin/cell_lifecycle.py bin/cell_warm.py bin/cell_store.py bin/cell_workspace.py
+bin/cell_release.py bin/cell_rotation.py bin/cell_stop.py bin/cell_watchdog.py bin/cell_lifecycle.py bin/cell_warm.py bin/cell_store.py bin/cell_workspace.py bin/cell_volume.py
 model/locked.mjs model/wire.mjs model/dcap.bundle.js model/near.bundle.mjs model/package.json
 images/acme/cell.toml images/folio/cell.toml images/purple/cell.toml
-templates/provision.sh templates/services.py templates/services.json templates/replay.py templates/networks.json templates/cell-check templates/cell-session templates/cell-test
+templates/provision.sh templates/services.py templates/volume.py templates/services.json templates/replay.py templates/networks.json templates/cell-check templates/cell-session templates/cell-test
 templates/cell-verify templates/dnsmasq-cell.conf templates/nftables.conf
 templates/workbench.py templates/workbench-images.json templates/runner.py templates/tool_mcp.py templates/tool_worker.py templates/work_paths.py
-scripts/check-linux scripts/check-development scripts/linux-lab scripts/linux-development scripts/linux-deps.sh scripts/install-linux scripts/install-linux-node scripts/validate-linux scripts/qualify-release docs/LOCAL.md scripts/stage-local.py scripts/install-status.py
-tests/test_linux_vm.py tests/test_development.py tests/test_oci_cache.py tests/test_replay.py scripts/register-worker images/base/cell_oci.py images/base/pin.py tests/test_confidential.py tests/test_network_policy.py tests/linux_smoke.py tests/test_watchdog.py tests/lifecycle_smoke.py tests/test_broker.py tests/test_local.py
+scripts/check-linux scripts/check-development scripts/check-live-read scripts/check-service-startup scripts/linux-lab scripts/linux-development scripts/linux-deps.sh scripts/install-linux scripts/install-linux-node scripts/validate-linux scripts/qualify-release docs/LOCAL.md scripts/stage-local.py scripts/install-status.py
+tests/test_linux_vm.py tests/test_fixture_tls.py tests/test_environment.py tests/test_volume.py tests/test_development.py tests/test_oci_cache.py tests/test_replay.py scripts/register-worker images/base/cell_oci.py images/base/pin.py tests/test_confidential.py tests/test_network_policy.py tests/linux_smoke.py tests/test_watchdog.py tests/lifecycle_smoke.py tests/test_broker.py tests/test_local.py
 tests/test_gateway.py tests/test_billing.py tests/test_inspect.py tests/test_providers.py scripts/test-linux-vm
 """.split()
 with tarfile.open(mode="w|", fileobj=sys.stdout.buffer, format=tarfile.USTAR_FORMAT) as tar:

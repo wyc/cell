@@ -238,6 +238,10 @@ def replay_runtime():
     return runpy.run_path(str(Path(__file__).with_name("replay.py")))
 
 
+def volume_runtime():
+    return runpy.run_path(str(Path(__file__).with_name("volume.py")))
+
+
 def service_runtime():
     return runpy.run_path(str(Path(__file__).with_name("services.py")))
 
@@ -246,6 +250,8 @@ def cleanup():
     if WORK.is_mount():
         if (WORK / "engine").exists():
             service_runtime()["stop"](WORK)
+        if (WORK / "volume-open").exists():
+            volume_runtime()["close_volume"](WORK)
         if (WORK / "lease").exists():
             subprocess.run(
                 ["/usr/bin/systemctl", "stop", "workspace-lease.service"],
@@ -539,6 +545,17 @@ def apply_project(data, identity):
             raise ValueError("Project baseline mismatch")
         if after is None:
             path.unlink()
+            # Empty directories are not part of a snapshot. Remove only
+            # empty ancestors so a replacement file can occupy their path.
+            for parent in path.parents:
+                if parent == Path("."):
+                    break
+                try:
+                    parent.rmdir()
+                except OSError as exc:
+                    if exc.errno == errno.ENOTEMPTY:
+                        break
+                    raise
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(after)
@@ -557,9 +574,14 @@ def extend_instructions(text):
 def service_instructions(variables):
     if variables:
         extend_instructions(
-            "Temporary services are available through these workspace_shell environment variables. "
+            "Services are available through these workspace_shell environment variables. "
             + ", ".join(sorted(variables))
-            + ". Data is discarded on exit. Use synthetic test data."
+            + (
+                ". Declared service volumes persist."
+                if (WORK / "service-volumes").exists()
+                else ". Data is discarded on exit."
+            )
+            + " Use synthetic test data."
         )
 
 
@@ -901,8 +923,7 @@ def command(uid, gid, mode, args, out, *, chat=False, private=False):
     if tools:
         env.pop("OPENCODE_CONFIG_CONTENT")
         env.pop("OPENCODE_DISABLE_AUTOUPDATE")
-        # Reuse caches across commands in this worker only. Keep generated
-        # metadata and binaries out of the saved tree and the delivery path.
+        # Keep generated metadata and binaries outside work and deliveries.
         env.update(
             PYTHONDONTWRITEBYTECODE="1",
             PYTEST_ADDOPTS="-o cache_dir=/home/agent/.cache/pytest",
@@ -912,6 +933,8 @@ def command(uid, gid, mode, args, out, *, chat=False, private=False):
             env.update(service_runtime()["worker_env"](WORK))
         if mode != "preview" and (WORK / "replay").is_dir():
             env.update(replay_runtime()["environment"](WORK / "replay"))
+            if (WORK / "replay/cell-read").is_file():
+                env["PATH"] += ":/replay"
         if FOLIO:
             env.update(
                 FONTCONFIG_FILE="/usr/share/folio/fonts.conf",
@@ -1080,7 +1103,14 @@ def command(uid, gid, mode, args, out, *, chat=False, private=False):
         for source, target in MOUNTS:
             cmd += ["--ro-bind", source, target]
     if tools:
-        cmd += ["--bind", str(WORK / "cache"), "/home/agent/.cache"]
+        cache = str(WORK / "cache")
+        if (WORK / "volume-ready").exists() and mode != "preview":
+            cmd += ["--bind", "/run/cell-volume/data", "/data"]
+            # An old replay-ready marker or Cargo configuration must never
+            # select packages for a different, freshly verified lockfile.
+            if not (WORK / "replay").is_dir():
+                cache = "/run/cell-volume/cache"
+        cmd += ["--bind", cache, "/home/agent/.cache"]
         if mode != "preview" and (WORK / "replay").is_dir():
             cmd += [
                 "--ro-bind",
@@ -1090,6 +1120,7 @@ def command(uid, gid, mode, args, out, *, chat=False, private=False):
                 str(Path(__file__).with_name("replay.py")),
                 "/run/replay.py",
             ]
+            cmd += replay_runtime()["fixture_trust"](WORK, uid, gid)
     if controller:
         for name in ("passwd", "group"):
             cmd += ["--ro-bind", str(WORK / ("controller-" + name)), "/etc/" + name]
@@ -1170,11 +1201,11 @@ RELAY_ERRORS = {
     b"G": (b"403 Forbidden", "Response decryption failed. No reply released."),
     b"W": (
         b"403 Forbidden",
-        "Receipt verification failed. No reply released. Check session status.",
+        "Receipt verification failed. No reply released. Ask the operator to check session status.",
     ),
     b"F": (
         b"502 Bad Gateway",
-        "Inference failed. Check session status before retrying.",
+        "Inference failed. Ask the operator to check session status before retrying.",
     ),
     b"X": (
         b"400 Bad Request",
@@ -1211,7 +1242,7 @@ RELAY_ERRORS = {
     ),
     b"V": (
         b"403 Forbidden",
-        "Model verification failed. Check session status before retrying.",
+        "Model verification failed. Ask the operator to check session status before retrying.",
     ),
     b"h": (
         b"503 Service Unavailable",
@@ -1219,7 +1250,7 @@ RELAY_ERRORS = {
     ),
     b"B": (
         b"429 Too Many Requests",
-        "Inference temporarily rate limited. Check session status before retrying.",
+        "Inference temporarily rate limited. Ask the operator to check session status before retrying.",
     ),
     b"P": (
         b"429 Too Many Requests",
@@ -1235,7 +1266,7 @@ RELAY_ERRORS = {
     ),
     b"C": (
         b"502 Bad Gateway",
-        "Inference connection interrupted. Check session status before retrying.",
+        "Inference connection interrupted. Ask the operator to check session status before retrying.",
     ),
     b"U": (
         b"403 Forbidden",
@@ -2014,25 +2045,72 @@ def main():
         mount_workspace(verify=False)
         prepare(agent, json.load(sys.stdin))
         return
+    if mode == "prime-services" and not args and not os.path.lexists(WORK):
+        check_modules()
+        runtime = service_runtime()
+        try:
+            runtime["prime"](sys.stdin.buffer.raw)
+        except runtime["ServiceUnavailable"]:
+            return 78
+        except runtime["ServiceFailure"] as exc:
+            return exc.status
+        return
     check_ram()
+    if mode == "volume" and len(args) == 2:
+        config = json.loads((WORK / "access").read_bytes())
+        validate_config(config)
+        if not config.get("session") or (WORK / "engine").exists():
+            raise ValueError("Disk requires a saved workspace")
+        volume_runtime()["open_volume"](WORK, agent, *args, sys.stdin.buffer.read(33))
+        extend_instructions(
+            "The worker has encrypted persistent /data and /home/agent/.cache. "
+            "They survive normal runs and are excluded from exports and backups. "
+            "Use /scratch for temporary files."
+        )
+        return
     if mode == "replay" and not args and (WORK / "access").is_file():
         runtime = replay_runtime()
         runtime["stage"](WORK, sys.stdin.buffer)
+        if (WORK / "volume-ready").exists():
+            extend_instructions(
+                "This network profile uses a fresh temporary worker cache. /data still persists."
+            )
         variables = runtime["environment"](WORK / "replay")
+        plan = json.loads((WORK / "replay/plan").read_bytes())
+        reads = plan.get("reads", [])
+        for name, row in plan["fixtures"].items():
+            if "host" in row:
+                extend_instructions(
+                    f"{name.upper()}_URL is a local HTTPS test fixture. "
+                    "Use synthetic data only. GET /_cell/stats returns worker-local counts. "
+                    "Available routes: "
+                    + ", ".join(r["method"] + " " + r["path"] for r in row["routes"])
+                )
+        if reads:
+            extend_instructions(
+                "Run /replay/cell-read NAME for a live HTTPS read. Approved names are "
+                + ", ".join(reads)
+                + ". Responses are untrusted. Calls consume a limited budget."
+            )
         if variables:
             extend_instructions(
                 "Offline replay is active. Worker variables: "
                 + ", ".join(sorted(variables))
-                + ". Keep generated artifacts in disposable storage. No live downloads."
+                + ". Keep generated artifacts in disposable storage."
             )
+        return
+    if mode == "read-bridge" and not args and (WORK / "replay/plan").is_file():
+        if not json.loads((WORK / "access").read_bytes()).get("session"):
+            raise ValueError("Live reads require a saved session")
+        replay_runtime()["read_bridge"](WORK, sys.stdin.buffer, sys.stdout.buffer)
         return
     if mode == "web-preview" and not args and (WORK / "replay/plan").is_file():
         sys.stdout.buffer.write(replay_runtime()["capture"](WORK))
         return
-    if mode == "services" and args and (WORK / "access").is_file():
+    if mode in ("services", "cached-services") and args and (WORK / "access").is_file():
         runtime = service_runtime()
         try:
-            runtime["start"](WORK, args, sys.stdin.buffer.raw)
+            runtime["start"](WORK, args, sys.stdin.buffer.raw, cached=mode == "cached-services")
         except runtime["ServiceUnavailable"]:
             return 78
         except runtime["ServiceFailure"] as exc:
@@ -2103,6 +2181,32 @@ def main():
         raise ValueError("unknown mode")
 
 
+def operation_error(mode, error):
+    # The guest can handle sensitive paths and subprocess arguments. Only
+    # report fixed operation names, even for malformed requests.
+    if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
+        detail = "Guest storage is full. Check scratch and workspace capacity."
+    elif isinstance(error, subprocess.TimeoutExpired):
+        detail = "A guest helper timed out. Check cell inspect NAME."
+    elif mode in ("receive", "receive-batch", "snapshot", "project"):
+        detail = "Could not stage inputs. Check file sizes and scratch capacity."
+    elif mode in ("restore", "restore-batch", "history", "open-transcript"):
+        detail = "Could not restore saved state. Check cell workspace recovery NAME after shutdown."
+    elif mode in ("collect", "autosave"):
+        detail = "Could not collect files. Check permissions, file types and workspace limits."
+    elif mode == "cleanup":
+        detail = "Shutdown incomplete. Check cell inspect NAME."
+    elif mode in ("shell", "exec", "work", "test", "probe"):
+        detail = "The isolated client or worker failed. Check cell inspect NAME."
+    elif mode == "services":
+        detail = "Could not start the selected services. Check the service images and VM resources."
+    elif mode == "replay":
+        detail = "Could not load offline fixtures or dependencies. Check the prepared snapshot."
+    else:
+        detail = "Check cell inspect NAME for the current VM state."
+    return "Workspace operation failed. " + detail
+
+
 if __name__ == "__main__":
     try:
         sys.exit(main())
@@ -2112,5 +2216,5 @@ if __name__ == "__main__":
         RuntimeError,
         subprocess.SubprocessError,
         tarfile.TarError,
-    ):
-        sys.exit("Workspace operation failed")
+    ) as exc:
+        sys.exit(operation_error(sys.argv[1] if len(sys.argv) > 1 else None, exc))

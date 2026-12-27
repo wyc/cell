@@ -90,10 +90,10 @@ def select(workspace, session, markers, *, draft=False, folio=True, action="ls")
                 )
             if "pending" in skipped:
                 raise ValueError(
-                    "Run cell workspace chats to recover the pending session."
+                    "Check cell workspace recovery NAME before reopening the pending session."
                 )
             raise ValueError(
-                "No completed outbox with files. Check cell workspace ls --verbose."
+                "No completed outbox with files. Check cell workspace ls NAME --verbose."
             )
         if action != "ls" and set(skipped) - {"empty"}:
             detail = " ".join(NOTICES[s] for s in skipped)
@@ -110,7 +110,9 @@ def select(workspace, session, markers, *, draft=False, folio=True, action="ls")
         if states.get(session) == "empty":
             raise ValueError("The selected session has an empty outbox.")
         raise ValueError(
-            "No matching encrypted draft" if draft else "No matching completed outbox"
+            "No matching encrypted draft. Check cell workspace ls NAME --verbose."
+            if draft
+            else "No matching completed outbox. Use cell output ls NAME --draft to check interrupted work."
         )
     rows = workspace.outbox(
         session, SimpleNamespace(max_files=MAX_PATHS, max_bytes=MAX_TOTAL), markers

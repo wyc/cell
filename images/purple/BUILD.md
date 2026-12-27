@@ -66,13 +66,22 @@ The input is visible to the command worker. Model requests can include tool resu
 
 ## Build from scratch
 
-You need Python 3.11 or newer, curl and, before Python 3.14, zstd. For native tests install Lima. Linux hosts also need QEMU and working KVM. Allow about 4.1 GiB per build, extra space for the download cache, and another build's worth of temporary space during pinning. The pilot also stores a native layer cache in the Cell service home and unpacks the worker inside the VM.
+You need Python 3.11 or newer, curl and, before Python 3.14, zstd. For native tests install Lima. Linux hosts also need QEMU and working KVM. Budget 6 GiB per build, extra space for the download cache, and another build's worth of temporary space during pinning. The pilot also stores a native layer cache in the Cell service home and unpacks the worker inside the VM.
 
 ```sh
 ./scripts/build-purple
 ```
 
 This fetches missing pinned inputs, verifies hashes and sizes, assembles both architectures without running package installers, and tests the native architecture in a disposable Lima VM. The lab uses two CPUs, 4 GiB RAM and a 16 GiB sparse disk. Lima may fetch a pinned Ubuntu cloud image. No shared folders, forwarded SSH agent or container socket are required. The native test runs with a read-only root, private network namespace and UID 1000. A Mac with Apple silicon executes only arm64.
+
+The tools layer includes GCC 13, G++, GNU binutils, pkg-config and development files for glibc, Linux, OpenSSL, SQLite and zlib. Both architectures are checked for compiler helpers, headers and startup objects. Look for these lines in the native Lima test.
+
+```text
+PASS native C and C++ linking with OpenSSL, SQLite and zlib
+PASS offline Cargo build script and linked Rust executable
+```
+
+Purple 0.1.0 lacks this linker. Building a new preview leaves earlier pins and installed cells unchanged. Follow [Review an update](#review-an-update) to register and pilot a new version. A Cargo project still needs its locked dependencies available offline.
 
 For disconnected assembly, stage the inputs on a connected machine first. Transfer the digest-named files in `.purple-build/cache/` into a private, user-owned directory on the builder. The full catalog and project caches are optional.
 

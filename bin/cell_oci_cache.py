@@ -12,7 +12,11 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 from concurrent.futures import ThreadPoolExecutor
+
+import cell_pull
+from cell_cli import UserError
 
 MIB = 1024**2
 META = 4 * MIB
@@ -43,7 +47,19 @@ def native():
 
 def catalog(templates):
     runtime = runpy.run_path(str(templates / "services.py"))
-    return runtime["pins"]((templates / "services.json").read_bytes()), runtime
+    specs = runtime["pins"]((templates / "services.json").read_bytes())
+    local = templates / "services.local.json"
+    if os.path.lexists(local):
+        if local.is_symlink() or not local.is_file() or local.stat().st_size > 65536:
+            raise ValueError("Expected a small regular local service catalog")
+        extra = runtime["pins"](local.read_bytes())
+        if specs.keys() & extra.keys():
+            raise ValueError("Local services cannot replace installed services")
+        specs.update(extra)
+        images = [row["image"].split("@")[0] for row in specs.values()]
+        if len(set(images)) != len(images):
+            raise ValueError("Use distinct service image tags")
+    return specs, runtime
 
 
 def select(specs, selector):
@@ -80,7 +96,7 @@ def check_digest(data, digest):
     return data
 
 
-def resolve(repository, pin, arch, read):
+def resolve(repository, pin, arch, read, *, on_layers=None):
     """Rebuild the complete selected descriptor chain on import and every replay."""
     sizes = {}
     total = 0
@@ -99,7 +115,7 @@ def resolve(repository, pin, arch, read):
         if (
             not isinstance(digest, str)
             or not re.fullmatch(DIGEST, digest)
-            or type(size) != int
+            or type(size) is not int
             or not 0 < size <= limit
         ):
             raise ValueError("Invalid OCI digest or size")
@@ -168,6 +184,8 @@ def resolve(repository, pin, arch, read):
         or any(not isinstance(x, str) or not re.fullmatch(DIGEST, x) for x in ids)
     ):
         raise ValueError("Invalid service root filesystem")
+    if on_layers:
+        on_layers(len(layers))
     return dict(
         volumes=sorted(settings.get("Volumes") or {}),
         repository=repository,
@@ -194,7 +212,7 @@ def check_volumes(row, conf):
         raise ValueError("Image declares storage outside approved temporary mounts")
 
 
-def prepare(workspace, specs, selector, replace, fetch):
+def prepare(workspace, specs, selector, replace, fetch, *, progress=None):
     name, repo, pin = select(specs, selector)
     index = workspace._index()
     if "active" in index:
@@ -216,25 +234,48 @@ def prepare(workspace, specs, selector, replace, fetch):
     if rollback and pin not in [r.get("index") for r in (old or {}, retained)]:
         raise ValueError("Rollback requires a retained snapshot")
 
+    layer_count = layer_number = reused = downloaded = 0
+
+    def start_layers(count):
+        nonlocal layer_count
+        layer_count = count
+
     def read(kind, digest, limit):
+        nonlocal layer_number, reused, downloaded
+        if layer_count:
+            layer_number += 1
+            label = f"Layer {layer_number}/{layer_count}  {cell_pull.size(limit)}"
+        elif digest == pin:
+            label = "Image index"
+        elif kind == "manifest":
+            label = "Platform manifest"
+        else:
+            label = "Image configuration"
         if digest in blobs:
             try:
-                return check_digest(_read(workspace, blobs, digest, limit), digest)
+                data = check_digest(_read(workspace, blobs, digest, limit), digest)
             except (ValueError, OSError):
                 if rollback:
                     raise
+            else:
+                if layer_count:
+                    reused += 1
+                return data
         if rollback:
             raise ValueError("Missing retained OCI blob")
+        if progress:
+            progress(f"  {label}  ·  downloading…")
         data = check_digest(fetch(kind, digest, limit), digest)
         if not 0 < len(data) <= limit:
             raise ValueError("Unexpected OCI download size")
+        downloaded += len(data)
         blobs[digest] = [
             workspace._put("oci", data[i : i + META]) for i in range(0, len(data), META)
         ]
         return data
 
     try:
-        selected[name] = resolve(repo, pin, native(), read)
+        selected[name] = resolve(repo, pin, native(), read, on_layers=start_layers)
         check_volumes(selected[name], specs[name])
         live = {
             d
@@ -245,6 +286,12 @@ def prepare(workspace, specs, selector, replace, fetch):
         cache["blobs"] = {d: blobs[d] for d in live}
         if sum(ref[1] for refs in cache["blobs"].values() for ref in refs) > QUOTA:
             raise ValueError("Workspace service cache exceeds 1 GiB")
+        if progress:
+            unit = "layer" if layer_count == 1 else "layers"
+            progress(
+                f"Verified {layer_count} {unit}  ·  {reused} cached  ·  "
+                f"{cell_pull.size(downloaded)} downloaded. Saving…"
+            )
         workspace._publish(index)
     finally:
         workspace._prune(workspace._index())
@@ -300,25 +347,47 @@ def plan(workspace, specs, names, project):
     for name in names:
         hint = f"Run cell image pull {name} --for {project}"
         if name not in cache.get("selected", {}):
-            raise ValueError(f"No prepared image for {name}. {hint}")
+            raise UserError(f"No prepared image for {name}. {hint}")
         try:
             records[name] = verify(workspace, cache, name, specs[name])
         except (ValueError, KeyError, OSError, TypeError) as exc:
             reason = "Missing or damaged service data"
             if str(exc) in ("Service approval changed", "Wrong service architecture"):
                 reason = str(exc)
-            raise ValueError(
-                f"{reason} for {name} on linux/{native()}. {hint}"
-            ) from exc
+            raise UserError(f"{reason} for {name} on linux/{native()}. {hint}") from exc
     return workspace, cache["blobs"], {n: specs[n] for n in names}, records
 
 
-def write_archive(stream, workspace, blobs, specs, records):
-    """Construct a Docker load stream without extracting or trusting layer paths."""
-    header = dict(
-        services=specs, ids={name: r["config"] for name, r in records.items()}
+def image_key(snapshot):
+    """Bind the set of approved immutable artifacts, independent of launch order."""
+    rows = snapshot[3]
+    images = sorted(
+        (r["arch"], r["index"], r["manifest"], r["config"], r["layers"])
+        for r in rows.values()
     )
-    stream.write(json.dumps(header, separators=(",", ":")).encode() + b"\n")
+    return hashlib.sha256(
+        json.dumps(images, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def header(specs, records, batches=None):
+    doc = dict(services=specs, ids={name: r["config"] for name, r in records.items()})
+    if batches:
+        doc["batches"] = batches
+    return json.dumps(doc, separators=(",", ":")).encode() + b"\n"
+
+
+def write_archive(
+    stream, workspace, blobs, specs, records, *, images_only=False, batches=None
+):
+    """Construct a Docker load stream without extracting or trusting layer paths."""
+    if images_only:
+        # No launch options, workspace identity, ordering or environment in a seed.
+        stream.write(
+            json.dumps(sorted(r["config"] for r in records.values())).encode() + b"\n"
+        )
+    else:
+        stream.write(header(specs, records, batches))
     with tarfile.open(fileobj=stream, mode="w|") as archive:
 
         def add(path, data):
@@ -328,7 +397,10 @@ def write_archive(stream, workspace, blobs, specs, records):
 
         seen = set()
         images = []
-        for row in records.values():
+        rows = records.values()
+        if images_only:
+            rows = sorted(rows, key=lambda row: row["config"])
+        for row in rows:
 
             def blob(digest):
                 path = "blobs/sha256/" + digest[7:]
@@ -349,12 +421,12 @@ def write_archive(stream, workspace, blobs, specs, records):
 
 
 @contextlib.contextmanager
-def transfer(snapshot):
+def transfer(snapshot, *, images_only=False, batches=None):
     reader, writer = os.pipe()
 
     def send():
         with os.fdopen(writer, "wb") as stream:
-            write_archive(stream, *snapshot)
+            write_archive(stream, *snapshot, images_only=images_only, batches=batches)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         job = pool.submit(send)
@@ -383,16 +455,28 @@ def download(repo, kind, digest, limit):
     with subprocess.Popen(
         cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     ) as proc:
+        # The top-level index request carries a ceiling, not its exact size.
+        total = None if kind == "manifest" and limit == META else limit
+        meter = cell_pull.Transfer(total)
 
         def receive():
-            data = proc.stdout.read(limit + 1)
-            if len(data) > limit or proc.wait():
+            data = io.BytesIO()
+            while meter.received <= limit:
+                chunk = meter.read(proc.stdout, min(MIB, limit + 1 - meter.received))
+                if not chunk:
+                    break
+                data.write(chunk)
+            if meter.received > limit or proc.wait():
                 raise ValueError("ORAS could not fetch the pinned OCI object")
-            return check_digest(data, digest)
+            return check_digest(data.getvalue(), digest)
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with meter.watch(), ThreadPoolExecutor(max_workers=1) as pool:
             try:
                 return pool.submit(receive).result(timeout=180)
+            except TimeoutError:
+                raise ValueError(
+                    "Registry download timed out after 180s. Check connectivity and retry."
+                ) from None
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -401,6 +485,10 @@ def download(repo, kind, digest, limit):
 def operator(service, templates, args, argv, workspace):
     specs, _ = catalog(templates)
     name, repo, pin = select(specs, args.image)
+    start = time.monotonic()
+    cell_pull.status(
+        f"Preparing {name} for linux/{native()}. Checking the workspace cache…"
+    )
     cmd = [*service, *(["--workspace-pipe"] if workspace else []), *argv]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
@@ -415,7 +503,7 @@ def operator(service, templates, args, argv, workspace):
                 if (
                     kind not in ("manifest", "blob")
                     or not re.fullmatch(DIGEST, digest)
-                    or type(limit) != int
+                    or type(limit) is not int
                     or not 0 < limit <= MAX_LAYER
                 ):
                     raise ValueError("Invalid OCI request")
@@ -427,4 +515,5 @@ def operator(service, templates, args, argv, workspace):
             proc.stdin.close()
         if proc.wait():
             raise SystemExit(proc.returncode)
+    cell_pull.status(f"Image ready in {time.monotonic() - start:.1f}s.")
     print(f"Prepared {name} for {args.name} on linux/{native()} at {pin}.")

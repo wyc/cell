@@ -150,7 +150,9 @@ def project_records(data, baseline=None):
         raise ValueError(
             "Project source changed. Reattach the original snapshot or choose another cell."
         )
-    seen = {}
+    # A deleted path can become a directory or be replaced with another
+    # spelling. Validate each tree separately, never their union.
+    original, edited, seen = {}, {}, set()
     while header := src.read(10):
         if len(header) != 10:
             raise ValueError("Incomplete project header")
@@ -159,7 +161,13 @@ def project_records(data, baseline=None):
         if len(raw) != length or min(old, new) < -1 or max(old, new) > MAX_FILE:
             raise ValueError("Invalid project entry")
         name = raw.decode("utf-8")
-        snapshot_path(name, seen)
+        if name in seen:
+            raise ValueError("Duplicate project change")
+        seen.add(name)
+        if old >= 0:
+            snapshot_path(name, original)
+        if new >= 0:
+            snapshot_path(name, edited)
         before = src.read(old) if old >= 0 else None
         after = src.read(new) if new >= 0 else None
         if (
@@ -242,7 +250,9 @@ def project_delta(base_fd, merged_fd, identity):
 
     old, new = files(base_fd), files(merged_fd)
     result = bytearray(PROJECT_MAGIC + identity)
-    for name in sorted(old.keys() | new.keys()):
+    # Both replay and Git patches must remove obsolete files before creating
+    # replacements. Legacy deltas had no conflicting cross-tree paths.
+    for name in sorted(old.keys() - new.keys()) + sorted(new):
         a = read_one(base_fd, name, old.get(name))
         b = read_one(merged_fd, name, new.get(name))
         if a == b:

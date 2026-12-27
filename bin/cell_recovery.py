@@ -222,6 +222,14 @@ def assess(w, public, policy, scope, *, retired=()):
     result = dict(healthy=False, workspace="unknown", audit="unchecked")
     try:
         index = w._verified_index("index")
+        import cell_volume
+        try:
+            if cell_volume.present(w, index):
+                cell_volume.verify(w)
+                result["volume"] = "disk file and wrapped key checked, contents unverified"
+        except (OSError, ValueError):
+            result["volume"] = "disk missing, busy or inaccessible"
+            return result
         if "active" in index:
             result["recovery"] = "pending"
         for cid in w.chats():

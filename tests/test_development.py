@@ -10,6 +10,7 @@ import runpy
 import subprocess
 import tarfile
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -131,6 +132,101 @@ class Development(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             cli["project_checkpoint"](SimpleNamespace(), {paths["PROJECT"]: data}, None)
+
+    def test_project_path_transitions_resume_and_apply(self):
+        (self.repo / "src/deep").mkdir(parents=True)
+        (self.repo / "src/deep/file").write_text("old")
+        (self.repo / "src/sibling").write_text("sibling")
+        folder = self.stage()
+        (folder / "gone").unlink()
+        (folder / "gone").mkdir()
+        (folder / "gone/new").write_text("new")
+        (folder / "src/deep/file").unlink()
+        (folder / "src/deep").rmdir()
+        (folder / "src/sibling").unlink()
+        (folder / "src").rmdir()
+        (folder / "src").write_text("replacement")
+        data = self.save()
+        self.work = self.root / "resume"
+        self.work.mkdir()
+        with patch.dict(guest["stage"].__globals__, WORK=self.work):
+            resumed = self.stage(data)
+            self.assertEqual((resumed / "gone/new").read_text(), "new")
+            self.assertEqual((resumed / "src").read_text(), "replacement")
+            self.assertEqual(self.save(), data)
+        _, entries = cell_export.unpack(cell_export.patch_packet(data))
+        subprocess.run(
+            ["git", "apply", "-"],
+            input=entries["project.patch"],
+            cwd=self.repo,
+            check=True,
+        )
+        self.assertEqual((self.repo / "src").read_text(), "replacement")
+        self.assertEqual((self.repo / "gone/new").read_text(), "new")
+
+    def test_case_only_rename_resume_and_patch(self):
+        folder = self.stage()
+        (folder / "a b").rename(folder / "A b")
+        (folder / "A b").write_text("renamed")
+        data = self.save()
+        self.work = self.root / "resume"
+        self.work.mkdir()
+        with patch.dict(guest["stage"].__globals__, WORK=self.work):
+            resumed = self.stage(data)
+            self.assertIn("A b", os.listdir(resumed))
+            self.assertNotIn("a b", os.listdir(resumed))
+            self.assertEqual(self.save(), data)
+        # A case-insensitive working tree aliases the two names. Test Git's
+        # index directly and verify the exact spelling and contents there.
+        _, entries = cell_export.unpack(cell_export.patch_packet(data))
+
+        def git(*args, data=None):
+            return subprocess.check_output(["git", *args], cwd=self.repo, input=data)
+
+        git("init", "-q")
+        git("add", "a b")
+        git("apply", "--cached", "-", data=entries["project.patch"])
+        self.assertEqual(git("ls-files", "-z"), b"A b\0")
+        self.assertEqual(git("show", ":A b"), b"renamed")
+
+    def test_project_rejects_duplicate_records_and_same_tree_aliases(self):
+        import struct
+
+        header = paths["PROJECT_MAGIC"] + b"0" * 64
+
+        def entry(name, old, new):
+            return struct.pack(">Hii", len(name), old, new) + name
+
+        for a, b in ((0, -1), (-1, 0)):
+            for other in (b"Foo", b"foo", b"foo/bar"):
+                with self.assertRaises(ValueError):
+                    list(
+                        paths["project_records"](
+                            header + entry(b"foo", a, b) + entry(other, a, b)
+                        )
+                    )
+        with self.assertRaises(ValueError):
+            list(
+                paths["project_records"](
+                    header + entry(b"foo", 0, -1) + entry(b"foo", -1, 0)
+                )
+            )
+
+    def test_directory_prompts_route_temporary_files_to_scratch(self):
+        for cow in (False, True):
+            a = SimpleNamespace(
+                cmd="run", bundle_stdin=True, directory_stdin=True, cow=cow
+            )
+            bundle = {"snapshot.bin": b"opaque", "request.txt": b"task"}
+            with patch.dict(
+                cli["private_request"].__globals__,
+                private_inputs=Mock(return_value=bundle),
+            ):
+                task = cli["private_request"](a)["request.txt"]
+            self.assertIn(b"/scratch", task)
+            self.assertNotIn(b"/home/agent/work", task)
+            self.assertIn(b"/project" if cow else b"/input", task)
+            self.assertTrue(task.endswith(b"task"))
 
     def test_refuse_link_and_malformed_delta(self):
         project = self.stage()
@@ -278,6 +374,54 @@ class Development(unittest.TestCase):
             self.assertNotIn("--unshare-net", child.call_args.args[0])
             self.assertEqual(len(child.call_args.kwargs["pass_fds"]), 1)
 
+    def test_service_probes_overlap_only_across_siblings(self):
+        start = services["start"]
+        specs = {
+            name: dict(
+                image="registry.example/app:v1@sha256:" + "a" * 64,
+                user="123:123",
+                ports=[9000 + i],
+                probe=[name],
+            )
+            for i, name in enumerate(("one", "two", "after"))
+        }
+        ids = {name: "sha256:" + "a" * 64 for name in specs}
+        siblings = threading.Barrier(2, timeout=3)
+        ready = set()
+
+        def wait(name, probe):
+            if name != "after":
+                siblings.wait()
+                ready.add(name)
+
+        def create(*args, **kw):
+            if "--name=cell-after" in args:
+                self.assertEqual(ready, {"one", "two"})
+                self.assertIn("--network=container:cell-one", args)
+
+        with patch.dict(
+            start.__globals__,
+            start_engine=Mock(),
+            load_images=Mock(),
+            verify_network=Mock(),
+            docker=Mock(side_effect=create),
+            wait_ready=wait,
+        ) as scope:
+            for bad in ("04", "22", "1", [], True):
+                stream = io.BytesIO(
+                    json.dumps(dict(services=specs, ids=ids, batches=bad)).encode()
+                    + b"\n"
+                )
+                with self.assertRaises(ValueError):
+                    start(self.work, list(specs), stream)
+            scope["start_engine"].assert_not_called()
+            stream = io.BytesIO(
+                json.dumps(dict(services=specs, ids=ids, batches="21")).encode() + b"\n"
+            )
+            start(self.work, list(specs), stream)
+            self.assertEqual(scope["docker"].call_count, 3)
+            scope["verify_network"].assert_called_once()
+
     def test_service_start_stages_and_timeout(self):
         start = services["start"]
         pins = ROOT / "templates/services.json"
@@ -376,6 +520,86 @@ class Development(unittest.TestCase):
             )
             self.assertEqual(run.call_args.args[0][-2:], ["stop", services["UNIT"]])
 
+    def test_private_service_directory_and_executable(self):
+        spec = json.loads((ROOT / "templates/services.json").read_bytes())["services"][
+            "redis"
+        ]
+
+        def parse(**options):
+            return services["pins"](
+                json.dumps({"services": {"test": {**spec, **options}}})
+            )["test"]
+
+        profile = parse(
+            entrypoint="/usr/bin/example", working_dir="/tmp", args=["/opt/app"]
+        )
+        args = services["run_args"]("test", "image", None, profile)
+        self.assertIn("--workdir=/tmp", args)
+        self.assertIn("--entrypoint=/usr/bin/example", args)
+        self.assertIn("--read-only", args)
+        self.assertEqual(args[-2:], ["image", "/opt/app"])
+        for invalid in (
+            "/usr/bin/../app",
+            "sh",
+            "/tmp/run",
+            ["command"],
+            "--privileged",
+        ):
+            with self.assertRaises(ValueError):
+                parse(entrypoint=invalid)
+        with self.assertRaises(ValueError):
+            parse(working_dir="/data")
+
+    def test_service_driver_and_module_order(self):
+        ordinary = cli["guest_checks"]()
+        enabled = cli["guest_checks"](config={"_service_boot": True})
+        self.assertNotIn(b"modprobe overlay", ordinary)
+        self.assertLess(
+            enabled.index(b"modprobe overlay"), enabled.index(b" lock-modules")
+        )
+        with (
+            patch("sys.platform", "linux"),
+            patch.object(Path, "read_text", return_value="nodev\toverlay\n") as fs,
+        ):
+            self.assertEqual(services["storage_driver"](), "overlay2")
+            fs.return_value = "nodev\ttmpfs\n"
+            self.assertEqual(services["storage_driver"](), "vfs")
+
+    def test_stopped_service_does_not_consume_port_timeout(self):
+        verify = services["verify_network"]
+        pid = SimpleNamespace(stdout=b"123")
+        stopped = SimpleNamespace(stdout=b"", returncode=1)
+        docker = Mock(side_effect=[pid, pid, stopped])
+        with (
+            patch.dict(
+                verify.__globals__,
+                docker=docker,
+                network=lambda _: contextlib.nullcontext(),
+            ),
+            patch("os.stat", return_value=SimpleNamespace(st_ino=5)),
+            patch("socket.create_connection", side_effect=ConnectionRefusedError),
+            patch("time.sleep") as wait,
+            self.assertRaisesRegex(RuntimeError, "exited before readiness"),
+        ):
+            verify(self.work, ["sample"], {"sample": {"ports": [4011]}})
+        wait.assert_not_called()
+        self.assertEqual(docker.call_args.args[-1], "cell-sample")
+
+    def test_partial_temporary_start_with_disk(self):
+        (self.work / "engine").touch()
+        (self.work / "volume-ready").touch()
+        (self.work / "service-starts").write_text(
+            '["postgres",true]\n["other",false]\n'
+        )
+        stop = services["stop"]
+        docker = Mock(return_value=SimpleNamespace(returncode=0))
+        with patch.dict(stop.__globals__, docker=docker), patch("subprocess.run"):
+            stop(self.work)
+        self.assertEqual(
+            [(call.args[0], call.args[-1]) for call in docker.call_args_list],
+            [("rm", "cell-other"), ("stop", "cell-postgres")],
+        )
+
     def test_service_policy(self):
         raw = json.loads((ROOT / "templates/services.json").read_bytes())
         pins = services["pins"](json.dumps(raw))
@@ -418,6 +642,75 @@ class Development(unittest.TestCase):
         ):
             services["start_engine"](self.work)
 
+    def test_service_benchmark_requires_reuse_and_teardown(self):
+        measure = runpy.run_path(str(ROOT / "scripts/check-service-startup"))["measure"]
+        sample = """Using the prebooted VM. Checking isolation…
+VM ready in 0.5s.
+Encrypted workspace disk enabled in 0.6s.
+Prepared images checked in 0.2s.
+Started db in 1.0s.
+Session staging 2.4s. Starting client 2.9s after launch.
+WORKER_READY
+Disposable VM removed. Session control channels closed.
+"""
+        with (
+            patch("subprocess.Popen") as spawn,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            proc = spawn.return_value.__enter__.return_value
+            proc.returncode = 0
+            proc.stdout = io.StringIO(sample)
+            result = measure("example", ["--compose", "test.yaml"], True)
+            self.assertEqual(result["storage_ms"], 600)
+            self.assertEqual(result["services_ms"], [1000])
+            for missing in (
+                "Using the prebooted VM.",
+                "Prepared images checked in ",
+                "WORKER_READY",
+                "Disposable VM removed.",
+            ):
+                proc.stdout = io.StringIO(sample.replace(missing, ""))
+                with self.assertRaises(SystemExit):
+                    measure("example", [], True)
+
+    def test_persistent_interrupt_pilot_requires_acknowledgement(self):
+        interrupt = runpy.run_path(str(ROOT / "scripts/check-development"))[
+            "interrupt_services"
+        ]
+        for marker in (b"", b"COMMITTED\n"):
+            with (
+                patch.dict(
+                    interrupt.__globals__,
+                    live_network=Mock(
+                        side_effect=[
+                            dict(
+                                services=["redis", "postgres"],
+                                preview=False,
+                                guest_checks="passed",
+                            ),
+                            None,
+                        ]
+                    ),
+                ),
+                patch("subprocess.Popen") as spawn,
+                patch("select.select", return_value=([1], [], [])),
+                patch("subprocess.run") as stop,
+            ):
+                proc = spawn.return_value.__enter__.return_value
+                proc.stdout = io.BytesIO(marker)
+                proc.poll.side_effect = [None, 1]
+                proc.returncode = 1
+                proc.communicate.return_value = (b"", b"")
+                with (
+                    contextlib.nullcontext()
+                    if marker
+                    else self.assertRaises(SystemExit)
+                ):
+                    interrupt("pilot", checks := [], persisted=(self.repo, "pass"))
+                self.assertEqual(checks, ["volume_committed"] if marker else [])
+                self.assertEqual(stop.called, bool(marker))
+                self.assertNotIn("--incognito", spawn.call_args.args[0])
+
     def test_interrupt_pilot_requires_clean_forced_shutdown(self):
         pilot = runpy.run_path(str(ROOT / "scripts/check-development"))
         interrupt = pilot["interrupt_services"]
@@ -444,7 +737,8 @@ class Development(unittest.TestCase):
                 proc.returncode = code
                 proc.communicate.return_value = (None, errors)
                 with contextlib.nullcontext() if ok else self.assertRaises(SystemExit):
-                    interrupt("synthetic")
+                    interrupt("synthetic", checks := [])
+                self.assertEqual(checks, ["service_interrupt_ready"])
                 self.assertEqual(
                     stop.call_args.args[0], ["cell", "stop", "synthetic", "--force"]
                 )
@@ -473,8 +767,16 @@ class Development(unittest.TestCase):
                     output = json.dumps(
                         dict(cell=argv[2], vm="Stopped", gateway=None)
                     ).encode()
-                elif "--service" in argv:
-                    leaders.append(argv[argv.index("--service") + 1])
+                elif "--plan" in argv:
+                    output = b'{"services":[{"name":"postgres"},{"name":"redis"}],"reads":{}}'
+                elif "--service" in argv or "--network" in argv or "--compose" in argv:
+                    leaders.append(
+                        argv[argv.index("--service") + 1]
+                        if "--service" in argv
+                        else "data"
+                        if "--network" in argv
+                        else "compose"
+                    )
                     compile(argv[-1], "worker", "exec")
                     if not success:
                         raise subprocess.CalledProcessError(1, ["synthetic"])
@@ -482,7 +784,14 @@ class Development(unittest.TestCase):
 
             with (
                 patch.dict(
-                    pilot["main"].__globals__, interrupt_services=lambda name: None
+                    pilot["main"].__globals__,
+                    interrupt_services=lambda name, checks, persisted=None: (
+                        checks.append(
+                            "volume_committed"
+                            if persisted
+                            else "service_interrupt_ready"
+                        )
+                    ),
                 ),
                 patch("sys.argv", ["pilot", "--services", "--report", str(report)]),
                 patch.object(Path, "home", return_value=self.root),
@@ -498,10 +807,28 @@ class Development(unittest.TestCase):
                     pilot["main"]()
                 self.assertEqual(deleted, ["a" * 32])
                 self.assertEqual(
-                    leaders, ["redis", "postgres"] if success else ["redis"]
+                    leaders,
+                    ["data", "redis", "postgres", "compose"] if success else ["data"],
                 )
                 verdict = json.loads(report.read_bytes())
                 self.assertEqual(verdict["passed"], success)
+                self.assertEqual(
+                    verdict["checks"][3:-1],
+                    [
+                        "volume_create",
+                        "services_redis_first",
+                        "services_postgres_first",
+                        "service_interrupt_ready",
+                        "service_interrupt",
+                        "services_and_separation",
+                        "volume_committed",
+                        "volume_interrupt",
+                        "volume_resume",
+                        "stopped",
+                    ]
+                    if success
+                    else [],
+                )
                 self.assertEqual(verdict["checks"][-1], "delete")
                 self.assertNotIn("pilot-dev-", report.read_text())
                 self.assertEqual(report.stat().st_mode & 0o777, 0o600)

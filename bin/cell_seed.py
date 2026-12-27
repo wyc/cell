@@ -89,9 +89,12 @@ def binding(home, base, config, *, device=None):
                 arch=platform.machine(),
                 base=files,
                 stamp=stamp,
-                image=config["workbench"],
+                image=config.get("workbench"),
                 slot=config.get("workbench_slot", False),
                 resources=config.get("resources"),
+                **(
+                    {"oci_v1": config["_image_set"]} if config.get("_image_set") else {}
+                ),
             )
         )
     )

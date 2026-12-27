@@ -9,6 +9,7 @@
       "tmpfs": {
         "/data": 384
       },
+      "volumes": {"data": "/data"},
       "args": [
         "redis-server",
         "--bind",
@@ -16,7 +17,9 @@
         "--save",
         "",
         "--appendonly",
-        "no"
+        "yes",
+        "--appendfsync",
+        "always"
       ],
       "worker": {
         "REDIS_URL": "redis://127.0.0.1:6379/0"
@@ -36,6 +39,7 @@
         "/var/lib/postgresql/data": 384,
         "/var/run/postgresql": 4
       },
+      "volumes": {"data": "/var/lib/postgresql/data"},
       "env": {
         "POSTGRES_HOST_AUTH_METHOD": "trust"
       },

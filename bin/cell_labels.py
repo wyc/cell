@@ -24,7 +24,11 @@ def validate_label(label):
         or ".." in label
         or label.endswith(".")
     ):
-        raise ValueError("invalid or reserved name")
+        raise ValueError(
+            "invalid or reserved name. Use 1 to 48 ASCII letters, digits, dots, "
+            "underscores or hyphens. Start with a letter or digit and avoid "
+            "consecutive or trailing dots."
+        )
     return label
 
 

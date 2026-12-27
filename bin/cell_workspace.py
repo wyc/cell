@@ -275,7 +275,16 @@ class Workspace:
         self.trace_key = _derive(secret, self.generation, self.id, "audit")
         self._keys = {
             kind: _derive(secret, self.generation, self.id, kind)
-            for kind in ("index", "files", "input", "chat", "out", "oci", "deps")
+            for kind in (
+                "index",
+                "files",
+                "input",
+                "chat",
+                "out",
+                "oci",
+                "deps",
+                "volume",
+            )
         }
 
     def __init__(
@@ -396,6 +405,11 @@ class Workspace:
         # Only the trace ciphertext changes. The signed audit hashes bind the
         # original plaintext, logical workspace ID and cell generation.
         for path in self.path.iterdir():
+            if path.name == "volume":
+                import cell_volume
+
+                cell_volume.rewrap(self, target)
+                continue
             if path.name in {
                 "objects",
                 "state",
@@ -431,6 +445,8 @@ class Workspace:
             _sync_dir(path)
 
     def rekey(self, root, keys, label, revision, backend, external=None):
+        import cell_volume
+
         registry, master, key, context = _registry(root, keys, self.generation)
         folder = root / "workspaces"
         if (
@@ -442,6 +458,8 @@ class Workspace:
             raise ValueError("workspace key changed, repeat rekey")
         if self.pending():
             raise ValueError("recover the interrupted workspace before rekeying")
+        if cell_volume.present(self):
+            cell_volume.verify(self)
         if backend == "cleanup":
             if "retire" not in self._entry:
                 raise ValueError("no pending rekey cleanup")
@@ -638,6 +656,18 @@ class Workspace:
         if kind not in ("chat", "out", "oci", "deps"):
             work_content(data[:4])
         return data
+
+    def cached_dependency(self, ref):
+        """Only explicit preparation can replace a lost or damaged artifact."""
+        try:
+            return self._get("deps", ref)
+        except FileNotFoundError:
+            return None
+        except ValueError:
+            # Refuse links, special files and malformed identifiers. An
+            # unreadable regular ciphertext can be replaced under a new ID.
+            _regular(self.path / "objects" / _id(ref[0]))
+            return None
 
     def _put(self, kind, data):
         if data is None:

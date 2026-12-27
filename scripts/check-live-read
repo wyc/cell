@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Run the checkout's guest bridge and host broker locally with one public GET."""
+
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+import cell_inspect
+import cell_reads
+import cell_replay
+
+
+def npm_artifact(home):
+    # Use the same immutable public artifact as the offline npm pilot.
+    runpy.run_path(str(ROOT / "scripts/check-development"))["write_project"](
+        home, "npm"
+    )
+    lock = json.loads((home / "package-lock.json").read_bytes())
+    return lock["packages"]["node_modules/is-number"]
+
+
+def check(home, artifact):
+    guest = runpy.run_path(str(ROOT / "templates/replay.py"))
+    rule = dict(url=artifact["resolved"], requests=1, max_bytes=65536, timeout=20)
+    profile = dict(reads=dict(package=rule))
+    (home / "networks.json").write_text(
+        json.dumps(dict(profiles=dict(isolated={}, pilot=profile)))
+    )
+    rules = cell_replay.profile(home, "pilot")["reads"]
+    broker = cell_reads.Broker(home, home, "pilot", rules)
+    (home / "logs/locks").mkdir(parents=True)
+    guest["stage"](home, io.BytesIO(cell_replay.payload(None, profile, None)))
+    folder = home / "replay"
+
+    def bridge(peer):
+        return subprocess.Popen(
+            [
+                sys.executable,
+                "-IB",
+                "-c",
+                'import pathlib,runpy,sys; runpy.run_path(sys.argv[1])["read_bridge"]('
+                "pathlib.Path(sys.argv[2]),sys.stdin.buffer,sys.stdout.buffer)",
+                ROOT / "templates/replay.py",
+                home,
+            ],
+            stdin=peer,
+            stdout=peer,
+        )
+
+    def status():
+        # Advisory locks must be observed from another process.
+        return json.loads(
+            subprocess.check_output(
+                [
+                    sys.executable,
+                    "-IB",
+                    "-c",
+                    "import json,pathlib,sys; sys.path.insert(0,sys.argv[1]); import cell_inspect;"
+                    'print(json.dumps(cell_inspect.live_progress(pathlib.Path(sys.argv[2]),"pilot")))',
+                    ROOT / "bin",
+                    home,
+                ],
+                timeout=10,
+            )
+        )
+
+    with (
+        cell_inspect.progress(home, "pilot"),
+        cell_inspect.active_network("pilot", (), False),
+        cell_inspect.read_counters() as publish,
+        broker.connect(bridge, publish),
+    ):
+        try:
+            data = guest["read_client"](folder, "package")
+        except ValueError:
+            raise SystemExit("Public read failed. No response accepted.") from None
+        digest = base64.b64encode(hashlib.sha512(data).digest()).decode()
+        if "sha512-" + digest != artifact["integrity"]:
+            raise SystemExit("Unexpected public artifact digest")
+        for name in ("package", "unknown"):
+            try:
+                guest["read_client"](folder, name)
+            except ValueError:
+                continue
+            raise SystemExit("Unexpected read accepted")
+        reads = status()["network"]["reads"]
+        row = reads["operations"]["package"]
+        if (
+            reads["state"] != "open"
+            or reads["unknown_denials"] != 1
+            or row["requests"] != 1
+            or row["denied"] != 1
+            or row["failed"]
+            or row["bytes"] != len(data)
+            or row["in_progress"]
+        ):
+            raise SystemExit("Inconsistent live read counters")
+        print(
+            f"PASS SHA-512 and live counters. {len(data)} bytes in {row['last_ms']} ms."
+        )
+    if (folder / "broker").exists() or "network" in status() or broker.child:
+        raise SystemExit("Incomplete read cleanup")
+    print("PASS budget and unknown read denials, bridge and status cleanup.")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 1:
+        raise SystemExit(__doc__)
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        print("Checking one public GET from registry.npmjs.org…", flush=True)
+        check(home, npm_artifact(home))

@@ -1,6 +1,17 @@
 # Cell 4.32.0-rc.2
 
-This is a macOS pilot candidate. The version identifies the code. A qualification report describes one checkout and host at a particular time. Linux remains experimental and has its own `scripts/validate-linux` checks.
+## RC2 results
+
+On December 27, 2026, both hosts passed their respective checks. Each result applies to the runtime and host tested. Repeat the relevant checks after changing the runtime, base, worker images or local policy.
+
+| Platform | Runtime SHA-256 prefix | Result |
+| --- | --- | --- |
+| macOS arm64, Lima VZ | `768fcbdadd9a` | **Qualified**. All 63 checks passed, including 924 unit tests, 24 development steps, two verified NEAR turns and a final installation check. |
+| Ubuntu 24.04 x86_64, KVM | `ead45daccc7c` | **Development passed**. The KVM checks and 21 development steps passed in 7 min 28 s. Linux inference was outside this run. |
+
+The Mac installation included a site-specific `templates/services.local.json`. Removing just that entry from its runtime file manifest reproduces the Linux digest. The file is intentionally ignored by Git. A clean checkout has the shared catalog. Use `cell --version --json` to identify your installation. The full Mac gate has not been repeated without the local catalog.
+
+Both runs checked recovery after a forced Cell stop. Power loss, host storage failure and provider outages during long-running sessions need separate validation. The [Linux development gate](#linux-development-gate) is independent of macOS qualification. Local Qwen has its [own validation procedure](LOCAL.md#native-x86_64-validation).
 
 ## Run the checks
 
@@ -29,6 +40,14 @@ Run `./scripts/qualify-release --linux-development --report rc2-linux.json` on a
 
 On an existing Ubuntu 24.04 host, `./scripts/linux-development --replace-base` first reinstalls the checkout and replaces the shared base. Keep cells stopped. Use `--reuse-base` for another check without installation or a base change. Both choices build ORAS in temporary operator storage if missing, with Ubuntu's Go packages as a bootstrap if needed. The helper deletes temporary build tools on exit and keeps a timestamped JSON report.
 
+If a VM check fails, look at `checks["linux.development"].reason`. The stage names `network`, `privacy` and `interrupt` identify the three successive guests. For example, `linux_vm_network_startup_failed` means the first guest failed before the startup checks completed. A host listener connection and a confirmed relay challenge reaching the host have separate failure reasons. Run `cell test vm` to see the synthetic checks directly. A standalone pass does not complete the development gate.
+
+The development pilot creates saved data with the `data` network profile and resumes it using an explicit [Compose file](NETWORK-PROFILES.md#select-services-from-compose). Both plans must select PostgreSQL before Redis and grant no live HTTPS reads. Reinstall this checkout before testing so the operator has the pinned PyYAML 6.0.3 parser.
+
+The pilot checks empty incognito databases in both startup orders. It waits for readiness in a third private VM, forces a stop and checks that a fresh worker has neither service listening. The report records these stages as `services_redis_first`, `services_postgres_first`, `service_interrupt_ready`, `service_interrupt` and `services_and_separation`.
+
+The disk recovery test starts with `volume_create`. A later normal run updates both databases and waits for acknowledgement (`volume_committed`) before forcing a stop (`volume_interrupt`). A replacement VM must recover the **updated** Redis value and PostgreSQL row, the worker cache marker and the file in `/data` (`volume_resume`). The pilot also checks shutdown and deletes its own generation.
+
 ### What gets tested
 
 - **First launch** runs offline. The operator accepts `cell run reading -t folio --exec true` with no existing project. A temporary service directory and simulated Lima inventory exercise project creation. The test reopens `reading` without `-t` or `-w` and checks the same generation and workspace ID. This test stops before guest execution.
@@ -37,7 +56,7 @@ On an existing Ubuntu 24.04 host, `./scripts/linux-development --replace-base` f
 - **Continuity** uses the project name alone. The base worker saves a file on exit code 23. An incognito run writes a different value at the same path. A normal run must restore the original bytes.
 - **Export** runs on all three pilots. The script opens each existing pilot with `cell run NAME -t TEMPLATE --exec …` using `acme` for the base, `folio` for documents and `purple` for development. Each writes one synthetic 17-byte report. The check compares the encrypted archive metadata to the completed session and requires zero links, audit records or trace records. It then checks `cell export NAME report.md DEST` using the latest outbox and `cell export NAME --session ID DEST` for the complete tree. Both write into a temporary directory. Wrong bytes, unexpected files or incorrect permissions fail the check. Only these synthetic exports use `--yes`. Interactive browsing still needs a terminal.
 - Qualification captures each new generation while Cell holds the creation lock. On exit from the VM checks it automatically erases those generations without an archive, including after a failed check. Shared templates and cached images remain. A missing generation, busy pilot or failed erase blocks qualification and paid inference. Check stderr for names that need review. A hard kill or power loss can leave pilots behind. Expiration alone does not remove them.
-- **Development** checks a denied cross-origin request, a disconnected browser, preview closure, two independent offline builds per package manager, and the saved project and patch. It runs both sample services in two orders, interrupts a third service session, then verifies the next worker has neither service. Qualification requires the complete ordered report including pilot deletion. It retains only fixed check names. The offline suite also simulates more than a day of renewals, transient provider failures, encrypted autosaves and interrupted chat recovery. This is a simulated clock, not an actual day of uptime.
+- **Development** checks the staging site's TLS hostname, fixed GET and POST responses, 404 misses, delayed outage and local counters in an incognito worker. It also checks a denied cross-origin request, a disconnected browser, preview closure, two independent offline builds per package manager, and the saved project and patch. It runs the private separation and persistent recovery checks described above. The Mac run adds Cargo preparation, two offline builds and removal of the temporary Purple project. Qualification requires the complete ordered report including pilot deletion. It retains only fixed check names. The offline suite also simulates more than a day of renewals, transient provider failures, encrypted autosaves and interrupted chat recovery. This is a simulated clock, not an actual day of uptime.
 - **Inference readiness** checks `cell inspect acme --json` after offline and installation checks, before creating pilots. If Acme is busy the suite stops there. It checks again immediately before inference. If Acme became busy during the pilots, an interactive terminal lets you exit that session normally and press Return to recheck. Enter `q` to finish without billing. Noninteractive runs report `acme_busy` and exit unsuccessfully. The qualifier never stops Acme or retries a submitted inference request.
 - **Inference** additionally uses the existing stopped Acme cell and its approved NEAR 1214 route for two billable synthetic turns, JSON and streaming. This check requires a matching install and successful VM checks, including timing targets. It uses no saved conversation or mounted documents. It never changes approvals.
 
@@ -92,6 +111,8 @@ Use `--samples N` for 3 to 30 cold and warm pairs per family. The default is thr
 These timings include launcher overhead. Warm timing excludes preparing the VM. The worker must echo the synthetic input exactly, confirm the expected boot path and report cleanup. Standby inspection must confirm the guest version and module lock. Model latency is separate.
 
 Each performance check includes `cold_start` samples. Boot and SSH and guest check times come from the launcher, rounded to 100 ms. Workbench time is included in guest checks. The first-output timer also includes cloning and staging. For a prepared worker, `verification: boot` means tree hashing overlapped boot. If you see `after_ssh`, [refresh the stopped template](MANAGEMENT.md#prepared-worker-templates-on-macos) to enable early verification. The same pinned tree digest is required on either path.
+
+The separate [service startup benchmark](DEVELOPMENT.md#prepare-a-set-of-service-images-on-macos) includes a disk and running containers. One four-service Mac run measured 12.693 s cold and 5.175 s warm to first worker output. Image reuse and cleanup passed. The warm sample missed the 5 s benchmark target by 175 ms. These are single observations outside the release timing gate.
 
 ## Install and roll back
 

@@ -47,7 +47,7 @@ The local trust command checks the staged files and their match to the cell conf
 
 ### Test the installed development stack
 
-Run `./scripts/qualify-release --linux-development` from the matching checkout on a Linux KVM host with a service base, Git and ORAS. The [development gate](RELEASE.md#linux-development-gate) uses synthetic workspaces and public pinned downloads, with no provider or local model setup. The Qwen validation below remains a separate check.
+Run `./scripts/qualify-release --linux-development` from the matching checkout on a Linux KVM host with a service base, Git and ORAS. The [development gate](RELEASE.md#linux-development-gate) uses synthetic workspaces and public pinned downloads, with no provider or local model setup. The [native x86_64 development pilot](RELEASE.md#rc2-results) passed on Ubuntu 24.04, including forced-stop recovery of service data. Local Qwen and hosted inference require separate checks.
 
 ### Test from a Mac
 

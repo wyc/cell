@@ -211,6 +211,7 @@ class Network(unittest.TestCase):
     def test_linux_route_compares_two_namespaces(self):
         with (
             patch.object(net, "check_route") as route,
+            patch.object(net.secrets, "token_bytes", return_value=b"a" * 32),
             patch.object(net.socket, "socket") as sock,
             patch.object(net.select, "select") as select,
         ):
@@ -226,9 +227,9 @@ class Network(unittest.TestCase):
                 "guest",
                 False,
                 socket_factory="vm_socket",
+                token=b"a" * 32,
             )
             select.return_value = ([object()], [], [])
-            route.return_value = b"a" * 32
             outside = sock.return_value.__enter__.return_value
             peer = sock.return_value
             outside.accept.return_value = (peer, None)
@@ -249,6 +250,35 @@ class Network(unittest.TestCase):
                         )
                     self.assertNotIn("unrelated", str(raised.exception))
                     peer.sendall.assert_not_called()
+
+    def test_linux_host_witness_runs_even_on_failed_relay(self):
+        # A misrouted guest cannot receive the expected private reply.
+        for delivered in (True, False):
+            expected = (
+                "challenge reached the host" if delivered else "private exchange failed"
+            )
+            peer, client = socket.socketpair()
+            with (
+                self.subTest(delivered=delivered),
+                peer,
+                client,
+                patch.object(net.socket, "socket") as sock,
+                patch.object(net.select, "select") as ready,
+                patch.object(net, "check_route") as route,
+                self.assertRaisesRegex(ValueError, expected),
+            ):
+                outside = sock.return_value.__enter__.return_value
+                outside.accept.return_value = (peer, None)
+                ready.return_value = ([outside] if delivered else [], [], [])
+
+                def failed(*args, token, **kwargs):
+                    if delivered:
+                        client.sendall(token)
+                    raise ValueError("private exchange failed")
+
+                route.side_effect = failed
+                net.check_linux_route(self.root, settings, None, None, None)
+            ready.assert_called_once_with([outside], [], [], 0.25)
 
     @unittest.skipUnless(
         shutil.which("limactl") and sys.platform == "darwin", "macOS Lima fixture"

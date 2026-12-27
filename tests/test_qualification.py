@@ -26,7 +26,9 @@ class QualificationTests(unittest.TestCase):
         self.ns = self.q.execute.__globals__
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.enterContext(patch.object(sys, "platform", "darwin"))
-        self.args = argparse.Namespace(vm=False, inference=False, development=False, samples=3)
+        self.args = argparse.Namespace(
+            vm=False, inference=False, development=False, samples=3
+        )
         self.stamp = {"version": "4.32.0-rc.1", "runtime_sha256": "a" * 64}
 
     def simulate_offline(self):
@@ -182,7 +184,9 @@ class QualificationTests(unittest.TestCase):
                 ):
                     report = self.q.execute(self.args)
                 self.assertFalse(report["qualified"])  # Development checks omitted
-                self.assertEqual(report["checks"]["inference"]["status"]=="passed", allowed)
+                self.assertEqual(
+                    report["checks"]["inference"]["status"] == "passed", allowed
+                )
                 self.assertEqual(report["checks"]["vm"]["status"], "passed")
                 self.assertEqual(
                     [c.args for c in run.call_args_list],
@@ -371,6 +375,8 @@ class QualificationTests(unittest.TestCase):
                         result = b""
                         if argv[1:3] == ["run", "--help"]:
                             result = b"DIR:cow"
+                        elif "--plan" in argv:
+                            result = b'{"services":[{"name":"postgres"},{"name":"redis"}],"reads":{}}'
                         elif argv[1] == "new":
                             result = b"a" * 32
                         elif argv[1] == "export":
@@ -386,8 +392,12 @@ class QualificationTests(unittest.TestCase):
                         patch.object(Path, "home", return_value=Path(cmd[-1]).parent),
                         patch.dict(
                             pilot["main"].__globals__,
-                            check_preview=Mock(),
-                            interrupt_services=Mock(),
+                            check_preview=lambda name, checks: checks.append(
+                                "fixture_and_preview"
+                            ),
+                            interrupt_services=lambda name, checks, persisted=None: checks.append(
+                                "volume_committed" if persisted else "service_interrupt_ready"
+                            ),
                         ),
                         patch("subprocess.run", side_effect=command),
                         contextlib.redirect_stdout(io.StringIO()),
@@ -409,6 +419,45 @@ class QualificationTests(unittest.TestCase):
                             self.ns["CheckFailed"], "incomplete_development_pilot"
                         ):
                             self.q.development(linux=linux)
+
+    def test_service_failure_names_first_unfinished_check_before_cleanup(self):
+        prior = [
+            "create",
+            "replay",
+            "https_fixture",
+            "fixture_and_preview",
+            "network_lifecycle",
+            "npm_prepared",
+            "npm_offline_1",
+            "npm_offline_2",
+            "project_resume_and_patch",
+        ]
+        for stage in (
+            "service_image_preparation",
+            "volume_create",
+            "services_redis_first",
+            "services_postgres_first",
+            "service_interrupt_ready",
+            "service_interrupt",
+            "services_and_separation",
+            "volume_committed",
+            "volume_interrupt",
+            "volume_resume",
+        ):
+
+            def failed(*cmd, **kwargs):
+                Path(cmd[-1]).write_text(json.dumps({"checks": prior + ["delete"]}))
+                raise self.ns["CheckFailed"]("development_pilot_failed")
+
+            with (
+                self.subTest(stage=stage),
+                patch.dict(self.ns, run=failed),
+                self.assertRaisesRegex(
+                    self.ns["CheckFailed"], f"^development_{stage}_failed$"
+                ),
+            ):
+                self.q.development(linux=True)
+            prior.append(stage)
 
     def test_development_failure_blocks_billing(self):
         self.args.vm = self.args.inference = self.args.development = True
@@ -445,6 +494,55 @@ class QualificationTests(unittest.TestCase):
             self.q.checks["linux.development"]["reason"], "linux_vm_privacy_failed"
         )
         self.assertNotIn("private data", json.dumps(self.q.checks))
+
+    def test_linux_vm_failure_distinguishes_boot_relay_and_host_traffic(self):
+        start = b"Testing x86_64 QEMU/KVM with private-name\nStarting the isolated VM\n"
+        ready = start + b"Boot and SSH 12.3s, isolation checks and tools 0.5s.\n"
+        host = ready + b"Host listener observed unexpected traffic. "
+        second = ready + b"Checking private storage after normal exit\n"
+        for text, expected in (
+            (start, "network_startup"),
+            (
+                start + b"Guest startup failed during nftables startup.",
+                "network_guest_checks",
+            ),
+            (
+                ready + b"host and relay did not confirm the expected network boundary",
+                "network_relay",
+            ),
+            (
+                host + b"The synthetic relay challenge reached the host.",
+                "network_host_challenge",
+            ),
+            (
+                host + b"First host connection closed without data.",
+                "network_host_empty_connection",
+            ),
+            (
+                host + b"First host connection contained different data.",
+                "network_host_other_data",
+            ),
+            (
+                host + b"First host connection contained a partial challenge.",
+                "network_host_partial_challenge",
+            ),
+            (
+                host + b"Host connection could not be classified.",
+                "network_host_traffic",
+            ),
+            (second + b"Starting the isolated VM", "privacy_startup"),
+            (second + b"synthetic session marker persisted", "privacy_marker"),
+            (
+                second
+                + b"Checking private storage after forced interruption\nStarting the isolated VM",
+                "interrupt_startup",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(
+                    self.ns["linux_vm_failure"](text + b"\nprivate data"),
+                    f"linux_vm_{expected}_failed",
+                )
 
     def test_linux_scope_and_no_inference(self):
         self.args.linux_development = True

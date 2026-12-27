@@ -344,10 +344,16 @@ def directory_session(user, launcher, args):
         cmd.extend(["--budget", args.budget])
     if getattr(args, "network", None):
         cmd.extend(["--network", args.network])
+    if getattr(args, "network_trace", False):
+        cmd.append("--trace")
+    if getattr(args, "temporary_services", False):
+        cmd.append("--temporary-services")
     if getattr(args, "preview", None) is not None:
         cmd.extend(["--preview", str(args.preview)])
     for name in getattr(args, "services", None) or ():
         cmd.extend(["--service", name])
+    if getattr(args, "service_batches", None):
+        cmd.extend(["--service-batches", args.service_batches])
     for mount in mounts:
         cmd.extend(["--mount", mount.spec])
     private = args.policy.mode == "incognito"

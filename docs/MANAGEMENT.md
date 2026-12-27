@@ -36,6 +36,8 @@ The VM always starts from Cell's prepared Ubuntu base. The OCI image supplies re
 - `cell image pull folio --from REGISTRY/OWNER/REPOSITORY` uses the operator's [ORAS CLI](https://oras.land/docs/commands/oras_blob_fetch/) and registry login to fetch the exact registered native layer blobs over HTTPS. Supply a trusted repository that already hosts these blobs. No registry is configured or published by Cell. Tags, arbitrary image entrypoints and unregistered digests are unsupported.
 - The short name `folio` selects the highest numeric version in the installed registry. Use `folio:0.1.0` or an exact `sha256:…` index to select a specific release. An uncached release fails explicitly. Updating the registry alone never moves an existing cell.
 
+`cell image pull` sends progress to stderr. While a layer downloads, the terminal shows bytes, percentage and elapsed time. A wait before the first byte is labeled “Waiting for registry”. Redirected logs get occasional plain lines instead of screen updates. Service pulls also report how many layers came from the workspace cache and how many bytes were downloaded, including metadata. Wait for the final success message before launching the cell.
+
 ## Share a creation recipe
 
 ```sh
@@ -81,7 +83,7 @@ cell system upgrade folio
 cell test egress folio
 ```
 
-The upgrade selects the newest installed pin for the current family. To switch explicitly, use `cell system upgrade folio --image purple:0.1.0` or `--image base`. Each successful change keeps one previous selection. Newly selected workers install into separate digest-specific directories on the next boot. Older trees remain on the disk and take space. Keep the old pins and cache.
+The upgrade selects the newest installed pin for the current family. To switch explicitly, use `cell system upgrade folio --image purple:0.2.0` or `--image base`. Each successful change keeps one previous selection. Newly selected workers install into separate digest-specific directories on the next boot. Older trees remain on the disk and take space. Keep the old pins and cache.
 
 ```sh
 cell image rollback folio --dry-run
@@ -114,8 +116,8 @@ cell image prepare folio --clear && cell image prepare folio
 cell test egress folio
 ```
 
-One template per worker family is shared locally. The architecture, base files, image digest, installation slot and resource settings must match. Changes to the base or requested configuration select the ordinary base. Unexpected template storage changes stop startup. Storage metadata identifies the cache and detects changes, without providing signed image approval. Signed installations, dedicated cells and Linux hosts do not use this pilot feature.
+Templates are shared locally. The architecture, base files, image digest, installation slot and resource settings must match. A second worker configuration can have its own stopped template without evicting the original. [Service image preparation](DEVELOPMENT.md#prepare-a-set-of-service-images-on-macos) adds the exact pinned OCI set to the match. A missing match falls back to a compatible worker template or the ordinary base. Unexpected template storage changes stop startup. Storage metadata identifies the cache and detects changes, without providing signed image approval. Signed installations, dedicated cells and Linux hosts do not use stopped templates.
 
-With an intact template, run `cell image prepare folio --clear` to remove that family's shared template. Run `cell image prepare folio` again to prepare a replacement after an upgrade. Clearing leaves the layer cache, workspaces and original base intact.
+With an intact template, run `cell image prepare folio --clear` to remove the matching shared template. For a prepared service set, repeat the same `--compose` or `--service` selection when clearing it. Run `cell image prepare folio` again to prepare a replacement after an upgrade. Clearing leaves the layer cache, workspaces and original base intact.
 
 If 4.16.0 reported `Template handoff failed`, use `cell image prepare folio --clear` with the same cell before preparing again. Cell recognizes the unfinished move by its private ownership marker and never uses that disk for a session.

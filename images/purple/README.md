@@ -4,6 +4,8 @@
 
 One unsigned Linux OCI image, `sec-purple-preview`, contains all implemented worker tools for amd64 and arm64. The default environment includes Python 3.12, CBOR, SQLite, OpenSSL, Make, Ninja, GitHub CLI, Cosign, Gitleaks, Syft, OSV-Scanner, Trivy and the Rust tools. Cargo runs offline. Stable Rust is the default. Use `cargo +nightly` or `rustc +nightly` for one command. Miri uses nightly automatically.
 
+Purple 0.2.0 adds GCC 13, G++, GNU binutils, pkg-config and native headers for building C, C++ and Rust executables offline. Existing 0.1.0 cells keep their original toolchain. See the [native build checks](BUILD.md#build-from-scratch) before pinning a replacement.
+
 The [catalog](CATALOG.md) also covers planned capabilities, source archives and project libraries. Downloading a catalog archive does not install it. The [core lock](inputs.lock.json) and [tools lock](tools.lock.json) define the current image. Each build records the actual inputs and CycloneDX SBOMs for both architectures.
 
 ## Offline inputs
@@ -28,4 +30,4 @@ Keep three lifecycles separate.
 | Shared read-only data | Advisory databases, scanner rules, standards, SDK docs, public test vectors | Dated snapshot with freshness checks |
 | Private repository input | Reviewed commit, matching dependency cache, generated sources, local schemas and integration fixtures | Per commit, platform, ABI and lockfile |
 
-No project files, dependencies, credentials or user documentation enter the worker image. For OpenCred, plan a separate input containing the commit tree, an npm cache matching the lock, reviewed native artifacts, JSON-LD contexts, DID fixtures, synthetic certificates and wallet responses. Only include the Git history needed for the task. Keep test services and the application runtime in a separate approved job. A useful preflight would report source review, dependency audit, build and integration readiness independently and list missing items. These staging and preflight features are future work.
+Keep repository files, private dependencies and credentials out of the worker image. Supply a reviewed tree and matching offline artifacts for the target Linux architecture. Use [dependency replay](../../docs/NETWORK-PROFILES.md#prepare-packages-once) for supported lockfiles and [OCI services](../../docs/DEVELOPMENT.md#optional-oci-services) for approved integration fixtures. Supply any remaining native libraries, schemas and test data separately.

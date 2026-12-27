@@ -126,7 +126,7 @@ class Lifecycle(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(
                         result.stderr.strip(),
-                        "cell: one is busy. Retry when the current session or operation finishes.",
+                        "cell: one is busy. Check cell inspect one. Retry when the current operation finishes.",
                     )
                     self.assertEqual(result.stdout, "")
 

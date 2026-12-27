@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import secrets
 import subprocess
 import tempfile
@@ -24,7 +25,7 @@ def main():
     parser.add_argument(
         "--network",
         action="store_true",
-        help="check offline replay, a simulated outage and a local text preview",
+        help="check offline replay, HTTPS fixtures, a simulated outage and a local text preview",
     )
     parser.add_argument(
         "--services",
@@ -72,26 +73,38 @@ def live_network(name):
     return state.get("network")
 
 
-def interrupt_services(name):
+def interrupt_services(name, checks, *, persisted=None):
     # Only the two prepared synthetic services, never an existing user cell.
+    if persisted is not None:
+        source, check = persisted
+        options = ["-m", str(source) + ":cow"]
+        worker = ["python3", "-IB", "-c", "phase='commit'\n" + check +
+                  "\nprint('COMMITTED', flush=True)\nimport time\ntime.sleep(180)"]
+    else:
+        options = ["--incognito"]
+        worker = ["sleep", "180"]
     with subprocess.Popen(
         [
             "cell",
             "run",
             name,
-            "--incognito",
+            *options,
             "--service",
             "redis",
             "--service",
             "postgres",
             "--exec",
-            "sleep",
-            "180",
+            *worker,
         ],
         stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if persisted is not None else None,
         stderr=subprocess.PIPE,
     ) as proc:
         try:
+            if persisted is not None:
+                if not select.select([proc.stdout], [], [], 720)[0] or proc.stdout.readline() != b"COMMITTED\n":
+                    raise SystemExit("Persistent service writes were not acknowledged")
+                checks.append("volume_committed")
             end = time.monotonic() + 720
             while proc.poll() is None and time.monotonic() < end:
                 network = live_network(name)
@@ -102,6 +115,8 @@ def interrupt_services(name):
                         or network["guest_checks"] != "passed"
                     ):
                         raise SystemExit("Unconfirmed service readiness")
+                    if persisted is None:
+                        checks.append("service_interrupt_ready")
                     subprocess.run(
                         ["cell", "stop", name, "--force"],
                         check=True,
@@ -126,7 +141,44 @@ def interrupt_services(name):
                 proc.terminate()
 
 
-def check_preview(name):
+HTTPS_PILOT = """import http.client, json, os, socket, ssl, time
+assert os.environ['ORDERS_URL'] == 'https://orders.test:8443'
+assert socket.gethostbyname('orders.test') == '127.0.0.1'
+assert not os.listdir('/run/fixture-keys')
+assert not os.path.exists('/replay/cell-read')
+def call(path, status, body=None):
+    conn = http.client.HTTPSConnection('orders.test', 8443, timeout=5)
+    try:
+        conn.request('GET' if body is None else 'POST', path, body=body)
+        with conn.getresponse() as reply:
+            assert reply.status == status
+            return json.loads(reply.read())
+    finally:
+        conn.close()
+assert call('/v1/orders', 200)['orders'][0]['id'] == 42
+assert call('/v1/orders', 201, b'{}')['id'] == 43
+call('/other', 404)
+start = time.monotonic()
+call('/v1/outage', 503)
+assert time.monotonic() - start >= 0.24
+stats = call('/_cell/stats', 200)
+assert stats['requests'] == 4 and stats['matched'] == 3 and stats['missed'] == 1
+assert stats['last_ms'] >= 240
+history = call('/_cell/trace', 200)
+assert [e['route'] for e in history['events']] == [2, 3, None, 4]
+assert history['overwritten'] == 0 and history['limit'] == 64
+assert call('/_cell/stats', 200) == stats
+with socket.create_connection(('127.0.0.1', 8443), timeout=5) as sock:
+    try:
+        ssl.create_default_context().wrap_socket(sock, server_hostname='other.test')
+    except ssl.SSLCertVerificationError:
+        pass
+    else:
+        raise RuntimeError('Wrong TLS identity accepted')
+"""
+
+
+def check_preview(name, checks):
     """Read the private session URL only in memory. Probe a synthetic guest app."""
     import http.client
     import pty
@@ -231,6 +283,7 @@ with socket.create_server(('127.0.0.1',18082)) as app:
                     finally:
                         client.close()
                     time.sleep(1.1)
+                checks.append("fixture_and_preview")
                 if proc.wait(timeout=90):
                     raise SystemExit("Preview worker did not shut down cleanly")
                 with socket.socket() as probe:
@@ -280,10 +333,13 @@ def write_project(path, kind):
         'checksum = "4a5f13b858c8d314ee3e8f639011f7ccefe71f97f96e50151fb991f267928e2c"\n'
     )
     (path / "src").mkdir()
-    # Purple ships rustc and standard libraries but no system C linker or
-    # startup objects. Compile the consumer and its dependency as native rlibs.
+    # The original Purple pin supports libraries only. Newer workers also
+    # exercise the native linker with the same replayed dependency.
     (path / "src/lib.rs").write_text(
         "pub fn decimal(value: u32) -> String { itoa::Buffer::new().format(value).to_owned() }\n"
+    )
+    (path / "src/main.rs").write_text(
+        'fn main() { assert_eq!(cell_check::decimal(42), "42"); }\n'
     )
 
 
@@ -296,6 +352,10 @@ node -e 'const check = require("is-number"); if(!check(42) || check("bad")) proc
 test ! -e "$CARGO_TARGET_DIR/debug/libcell_check.rlib"
 cargo build --frozen --lib
 test -s "$CARGO_TARGET_DIR/debug/libcell_check.rlib"
+if command -v cc >/dev/null; then
+    cargo run --frozen --quiet
+    echo "PASS linked Cargo executable"
+fi
 """,
 }
 
@@ -356,7 +416,9 @@ def pilot(args, checks):
             check=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE if capture else None,
-            timeout=720 if "--service" in argv else 300,
+            timeout=720
+            if "--service" in argv or "--compose" in argv or "data" in argv
+            else 300,
         ).stdout
 
     if b"DIR:cow" not in run("run", "--help", capture=True):
@@ -387,8 +449,23 @@ def pilot(args, checks):
                 )
                 lock.unlink()
                 checks.append("replay")
-                check_preview(name)
-                checks.extend(("fixture_and_preview", "network_lifecycle"))
+                run(
+                    "run",
+                    name,
+                    "--network",
+                    "staging",
+                    "--trace",
+                    "--incognito",
+                    "--exec",
+                    "python3",
+                    "-IB",
+                    "-c",
+                    HTTPS_PILOT,
+                )
+                checks.append("https_fixture")
+                print("PASS local HTTPS routes, trust, delay, counts and bounded trace", flush=True)
+                check_preview(name, checks)
+                checks.append("network_lifecycle")
                 print(
                     "PASS offline replay, simulated HTTP outage and text preview",
                     flush=True,
@@ -398,19 +475,28 @@ def pilot(args, checks):
                     packages(run, name, tmp, kind, checks)
             original = source / "file.txt"
             original.write_text("original\n")
+            (source / "flat").write_text("before\n")
+            (source / "tree").mkdir()
+            (source / "tree/leaf").write_text("leaf\n")
             command = ("run", name, "-m", str(source) + ":cow", "--exec", "bash", "-ec")
             run(
                 *command,
-                'test "$PWD" = /project && test -w /scratch && printf "edited\\n" > file.txt && touch /scratch/temporary',
+                'test "$PWD" = /project\ntest -w /scratch\n'
+                'printf "edited\\n" > file.txt\ntouch /scratch/temporary\n'
+                "mv flat saved\nmkdir flat\nmv saved flat/child\n"
+                "mv tree/leaf saved\nrmdir tree\nmv saved tree",
             )
             run(
                 *command,
-                'test "$(cat file.txt)" = edited && test ! -e /scratch/temporary',
+                'test "$(cat file.txt)" = edited\ntest ! -e /scratch/temporary\n'
+                'test "$(cat flat/child)" = before\ntest "$(cat tree)" = leaf',
             )
             patch = Path(tmp) / "changes.patch"
             run("export", name, "--patch", str(patch), "--yes")
             if (
                 original.read_text() != "original\n"
+                or (source / "flat").read_text() != "before\n"
+                or (source / "tree/leaf").read_text() != "leaf\n"
                 or b"+edited\n" not in patch.read_bytes()
             ):
                 raise SystemExit("Project isolation or patch mismatch")
@@ -429,6 +515,16 @@ def pilot(args, checks):
                 checks.append("service_image_preparation")
                 check = """
 import os,socket
+from pathlib import Path
+if phase == "private":
+    assert not os.path.exists("/data")
+else:
+    for path in (Path("/data/marker"),Path("/home/agent/.cache/marker")):
+        if phase in ("resume", "commit"):
+            assert path.read_bytes() == b"normal"
+        else:
+            assert not path.exists()
+            path.write_bytes(b"normal")
 assert os.environ["REDIS_URL"] == "redis://127.0.0.1:6379/0"
 assert os.environ["DATABASE_URL"] == "postgresql://postgres@127.0.0.1:5432/postgres"
 if socket.if_nameindex() != [(1,'lo')] or any(os.path.exists(p) for p in ('/var/run/docker.sock','/run/cell-engine','/run/containerd')):
@@ -438,9 +534,10 @@ with socket.create_connection(('127.0.0.1',6379),timeout=4) as redis:
     if redis.recv(7, socket.MSG_WAITALL) != b'+PONG\\r\\n':
         raise SystemExit('Redis unavailable')
     redis.sendall(b'GET cell-pilot\\r\\n')
-    if redis.recv(5, socket.MSG_WAITALL) != b'$-1\\r\\n':
+    expected = {"commit": b'$4\\r\\ntest\\r\\n', "resume": b'$5\\r\\nsaved\\r\\n'}.get(phase, b'$-1\\r\\n')
+    if redis.recv(len(expected), socket.MSG_WAITALL) != expected:
         raise SystemExit('Redis data carried over')
-    redis.sendall(b'SET cell-pilot test\\r\\n')
+    redis.sendall(b'SET cell-pilot saved\\r\\n' if phase == "commit" else b'SET cell-pilot test\\r\\n')
     if redis.recv(5, socket.MSG_WAITALL) != b'+OK\\r\\n':
         raise SystemExit('Redis write failed')
 with socket.create_connection(('127.0.0.1',5432),timeout=4) as db:
@@ -466,11 +563,48 @@ with socket.create_connection(('127.0.0.1',5432),timeout=4) as db:
     with db.makefile('rb') as reply:
         send(b'',(196608).to_bytes(4,'big')+b'user\\0postgres\\0database\\0postgres\\0\\0')
         ready()
-        send(b'Q',b'CREATE TABLE cell_pilot (n integer); INSERT INTO cell_pilot VALUES (42); SELECT n FROM cell_pilot;\\0')
-        if ready()!=[bytes.fromhex('0001000000023432')]:
+        setup = {"resume":b'', "commit":b'UPDATE cell_pilot SET n=43 WHERE n=42; '}.get(phase, b'CREATE TABLE cell_pilot (n integer); INSERT INTO cell_pilot VALUES (42); ')
+        send(b'Q',setup+b'SELECT n FROM cell_pilot;\\0')
+        if ready()!=[bytes.fromhex('0001000000023433' if phase in ("commit","resume") else '0001000000023432')]:
             raise SystemExit('PostgreSQL query failed')
         send(b'X',b'')
 """
+
+                compose = Path(tmp) / "compose.yaml"
+                compose.write_text(
+                    "services:\n  cache:\n    image: redis:7.4\n    depends_on: [db]\n  db:\n    image: postgres:16-bookworm\n"
+                )
+
+                def saved_services(phase):
+                    print(f"Checking persistent service data ({phase})…", flush=True)
+                    selection = (
+                        ("--network", "data")
+                        if phase == "create"
+                        else ("--compose", str(compose))
+                    )
+                    plan = json.loads(
+                        run("run", name, *selection, "--plan", capture=True)
+                    )
+                    if [row["name"] for row in plan["services"]] != [
+                        "postgres",
+                        "redis",
+                    ] or plan["reads"]:
+                        raise SystemExit("Unexpected planned services or live access")
+                    run(
+                        "run",
+                        name,
+                        "-m",
+                        str(source) + ":cow",
+                        *selection,
+                        "--exec",
+                        "python3",
+                        "-IB",
+                        "-c",
+                        f"phase={phase!r}\n" + check,
+                    )
+                    checks.append("volume_" + phase)
+
+                saved_services("create")
                 for leader, follower in (("redis", "postgres"), ("postgres", "redis")):
                     run(
                         "run",
@@ -484,9 +618,10 @@ with socket.create_connection(('127.0.0.1',5432),timeout=4) as db:
                         "python3",
                         "-IB",
                         "-c",
-                        check,
+                        "phase='private'\n" + check,
                     )
-                interrupt_services(name)
+                    checks.append("services_" + leader + "_first")
+                interrupt_services(name, checks)
                 checks.append("service_interrupt")
                 run(
                     "run",
@@ -499,6 +634,10 @@ with socket.create_connection(('127.0.0.1',5432),timeout=4) as db:
                     "import socket,errno;raise SystemExit(any(socket.socket().connect_ex(('127.0.0.1',p))!=errno.ECONNREFUSED for p in (5432,6379)))",
                 )
                 checks.append("services_and_separation")
+                print("Checking acknowledged database writes across a forced stop…", flush=True)
+                interrupt_services(name, checks, persisted=(source, check))
+                checks.append("volume_interrupt")
+                saved_services("resume")
                 print("PASS Redis, PostgreSQL and next-session separation", flush=True)
         state = json.loads(run("inspect", name, "--json", capture=True))
         if (

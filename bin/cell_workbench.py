@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -245,25 +246,40 @@ def layout(templates, directory):
     return index, native(templates, index), directory / "blobs/sha256"
 
 
-def send_image(service, index, image, source):
+def send_image(service, index, image, source, *, progress=False):
     """Operator side. The service rechecks all layer sizes and hashes."""
+    if progress:
+        import cell_pull
+
     with subprocess.Popen(
         [*service, "images", "receive"], stdin=subprocess.PIPE
     ) as proc:
         try:
             with proc.stdin as dest:
                 dest.write(index.encode("ascii"))
-                for digest, size in image["layers"]:
-                    with source(digest) as blob:
+                layers = image["layers"]
+                for number, (digest, size) in enumerate(layers, 1):
+                    watch = contextlib.nullcontext()
+                    if progress:
+                        cell_pull.status(
+                            f"  Layer {number}/{len(layers)}  {cell_pull.size(size)}  ·  downloading…"
+                        )
+                        watch = cell_pull.Transfer(size).watch()
+                    with watch as meter, source(digest) as blob:
                         left = size
                         while left:
-                            data = blob.read(min(left, 1024**2))
+                            limit = min(left, 1024**2)
+                            data = (
+                                meter.read(blob, limit) if meter else blob.read(limit)
+                            )
                             if not data:
                                 raise ValueError("Incomplete image layer")
                             dest.write(data)
                             left -= len(data)
                         if blob.read(1):
                             raise ValueError("Unexpected image layer length")
+                if progress:
+                    cell_pull.status("Finishing layer verification and saving…")
                 dest.write(b"DONE")
         except BrokenPipeError:
             raise SystemExit(
@@ -275,6 +291,8 @@ def send_image(service, index, image, source):
 
 def pull(service, templates, selector, repository):
     """Use only the operator's ORAS client and the installed native layer pins."""
+    import cell_pull
+
     if not re.fullmatch(
         r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+", repository
     ):
@@ -313,4 +331,9 @@ def pull(service, templates, selector, repository):
                 if proc.poll() is None:
                     proc.kill()
 
-    send_image(service, index, image, fetch)
+    start = time.monotonic()
+    cell_pull.status(
+        f"Pulling {row['family']}  ·  {cell_pull.size(row['bytes'])} total…"
+    )
+    send_image(service, index, image, fetch, progress=True)
+    cell_pull.status(f"Image ready in {time.monotonic() - start:.1f}s.")

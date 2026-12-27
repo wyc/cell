@@ -17,8 +17,9 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
-import cell_oci_cache as cache
-from cell_workspace import Workspace
+import cell_oci_cache as cache  # noqa: E402
+import cell_pull  # noqa: E402
+from cell_workspace import Workspace  # noqa: E402
 
 cli = runpy.run_path(str(ROOT / "bin/cell"))
 runtime = runpy.run_path(str(ROOT / "templates/services.py"))
@@ -140,10 +141,127 @@ func(cli["parse"](sys.argv[3:]))
                 cache, "download", side_effect=lambda repo, *a: self.fetch(*a)
             ),
             contextlib.redirect_stdout(io.StringIO()) as result,
+            contextlib.redirect_stderr(io.StringIO()) as progress,
         ):
             cache.operator(service, share, cli["parse"](argv), argv, None)
         self.assertIn(self.pin, result.getvalue())
+        self.assertNotIn("Checking", result.getvalue())
+        self.assertIn("Checking the workspace cache", progress.getvalue())
+        self.assertIn("Image ready", progress.getvalue())
         self.assertEqual(self.plan()[-1]["queue"]["index"], self.pin)
+
+    def test_progress_distinguishes_cached_and_downloaded_layers(self):
+        lines = []
+        for attempt in range(2):
+            lines.clear()
+            self.calls.clear()
+            cache.prepare(
+                self.w, self.specs, "queue", None, self.fetch, progress=lines.append
+            )
+            self.assertIn("Verified 1 layer", lines[-1])
+            if attempt:
+                self.assertEqual(self.calls, [])
+                self.assertEqual(len(lines), 1)
+                self.assertIn("1 cached  ·  0 B downloaded", lines[-1])
+            else:
+                self.assertIn("Image index", lines[0])
+                self.assertIn("Platform manifest", lines[1])
+                self.assertIn("Image configuration", lines[2])
+                self.assertIn("Layer 1/1", lines[3])
+                self.assertIn("0 cached", lines[-1])
+
+    def test_progress_never_claims_failed_download_verified(self):
+        lines = []
+        self.registry[self.layer] = b"bad"
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            cache.prepare(
+                self.w, self.specs, "queue", None, self.fetch, progress=lines.append
+            )
+        self.assertIn("Layer 1/1", lines[-1])
+        self.assertFalse(any("Verified" in line for line in lines))
+
+    def test_oras_bounded_stream(self):
+        tool = self.tmp / "oras"
+        tool.write_text("#!/bin/sh\nprintf demo\n")
+        tool.chmod(0o700)
+        pin = digest(b"demo")
+        with patch.object(shutil, "which", return_value=str(tool)):
+            self.assertEqual(cache.download("example", "blob", pin, 4), b"demo")
+            with self.assertRaisesRegex(ValueError, "ORAS"):
+                cache.download("example", "blob", pin, 3)
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                cache.download("example", "blob", digest(b"other"), 4)
+
+    def test_local_catalog_extends_without_replacing(self):
+        share = self.tmp / "templates"
+        share.mkdir()
+        shutil.copy(ROOT / "templates/services.py", share)
+        (share / "services.json").write_text(json.dumps({"services": self.specs}))
+        path = share / "services.local.json"
+        obj = dict(self.specs["queue"], image="example.org/db:v1@" + self.pin)
+        path.write_text(json.dumps({"services": {"db": obj}}))
+        self.assertEqual(set(cache.catalog(share)[0]), {"db", "queue"})
+        for extra in (
+            {"queue": obj},
+            {"db": self.specs["queue"]},
+            {"db": dict(obj, user="0:0")},
+        ):
+            path.write_text(json.dumps({"services": extra}))
+            with self.assertRaises(ValueError):
+                cache.catalog(share)
+
+    def test_temporary_services_keep_cache_without_saved_database(self):
+        from cell_environment import plan
+
+        network = cli["network_plan"]
+        self.specs["queue"].update(tmpfs={"/data": 32}, volumes={"db": "/data"})
+        self.pull()
+        with patch.dict(
+            network.__globals__, service_catalog=lambda: (self.specs, runtime)
+        ):
+            for temporary in (True, False):
+                extra = ["--temporary-services"] if temporary else []
+                args = cli["parse"](
+                    [
+                        "run",
+                        "demo",
+                        "--service",
+                        "queue",
+                        "--volume",
+                        *extra,
+                        "--exec",
+                        "true",
+                    ]
+                )
+                snapshot, _ = network(self.root, {}, args, self.w)
+                spec = snapshot[2]["queue"]
+                self.assertEqual(spec["tmpfs"], {"/data": 32})
+                self.assertEqual(spec["volumes"], {} if temporary else {"db": "/data"})
+                self.assertTrue(args.volume)
+        for mode in (
+            "--temporary-services",
+            "--incognito --service redis --temporary-services",
+        ):
+            with self.assertRaises(ValueError):
+                cli["parse"](["run", "demo", *mode.split(), "--exec", "true"])
+        for mode, storage in (("", "workspace"), ("--temporary-services", "temporary")):
+            args = cli["parse"](
+                ["run", "demo", "--service", "postgres", *mode.split(), "--plan"]
+            )
+            self.assertEqual(
+                plan(ROOT / "templates", args)["services"][0]["storage"], storage
+            )
+
+    def test_progress_wait_and_partial_reads(self):
+        meter = cell_pull.Transfer(2 * 1024**2)
+        with patch("time.monotonic", return_value=meter.started + 7):
+            self.assertIn("Waiting for registry", meter.line())
+            payload = b"x" * 1024**2
+            self.assertEqual(meter.read(io.BytesIO(payload), len(payload)), payload)
+            self.assertIn("1.0 MiB / 2.0 MiB  50%", meter.line())
+            self.assertIn("7s", meter.line())
+            meter.total = None
+            self.assertNotIn("%", meter.line())
 
     def test_worker_checkpoint_and_snapshot_retain_blobs(self):
         row = self.pull()
@@ -300,6 +418,82 @@ func(cli["parse"](sys.argv[3:]))
         with self.assertRaisesRegex(ValueError, "digest"):
             self.pull()
         self.assertTrue(self.w.unused())
+
+    def test_prepared_archive_is_independent_of_compose_order(self):
+        first = self.pull()
+        raw = b'{"architecture":"arm64","variant":"fixture"}'
+        other = digest(raw)
+        second = dict(first, config=other, sizes={**first["sizes"], other: len(raw)})
+        images = {"first": first, "second": second}
+        by_digest = {**self.registry, other: raw}
+        results = []
+        with patch.object(cache, "_read", side_effect=lambda w, b, d, n: by_digest[d]):
+            for rows in (images, dict(reversed(list(images.items())))):
+                data = io.BytesIO()
+                snapshot = (None, None, {}, rows)
+                cache.write_archive(data, *snapshot, images_only=True)
+                results.append((cache.image_key(snapshot), data.getvalue()))
+        self.assertEqual(*results)
+
+    def test_prepared_layer_identity_and_metadata_only_launch(self):
+        row = self.pull()
+        snapshot = self.plan()
+        specs = snapshot[2]
+        specs["queue"]["env"] = {"SITE": "private-fixture"}
+        out = io.BytesIO()
+        cache.write_archive(out, *snapshot, images_only=True)
+        self.assertNotIn(b"private-fixture", out.getvalue())
+        self.assertEqual(json.loads(out.getvalue().split(b"\n", 1)[0]), [row["config"]])
+        key = cache.image_key(snapshot)
+        self.assertEqual(cache.image_key((None, None, {}, snapshot[3])), key)
+        for field in ("manifest", "index", "config", "arch", "layers"):
+            changed = dict(row, **{field: ["other"] if field == "layers" else "other"})
+            self.assertNotEqual(
+                cache.image_key((None, None, specs, {"queue": changed})), key
+            )
+        stage = cli["stage_services"]
+        with (
+            patch.dict(
+                stage.__globals__,
+                guest=unittest.mock.Mock(),
+                TEMPLATES=ROOT / "templates",
+            ) as env,
+            patch.object(cache, "transfer", side_effect=AssertionError),
+        ):
+            stage(self.root, snapshot, cached=True)
+            call = env["guest"].call_args
+            self.assertEqual(call.args[-2:], ("cached-services", "queue"))
+            self.assertEqual(
+                json.loads(call.kwargs["input"]),
+                dict(services=specs, ids={"queue": row["config"]}),
+            )
+
+    def test_prepared_inventory_fails_closed_without_any_container_launch(self):
+        row = self.pull()
+        image = row["config"].encode()
+        load = runtime["load_images"]
+        for inventory in (
+            (b"unexpected",),
+            (image, b"container"),
+            (image, b"", b"volume"),
+            (image, b"", b"", b"other"),
+            (image, b"", b"", image),
+        ):
+            docker = unittest.mock.Mock(
+                side_effect=[unittest.mock.Mock(stdout=v) for v in inventory]
+            )
+            with patch.dict(load.__globals__, docker=docker):
+                if inventory[-1] == image:
+                    load(None, [row["config"]], True)
+                else:
+                    with self.assertRaises(runtime["ServiceFailure"]):
+                        load(None, [row["config"]], True)
+            self.assertTrue(
+                all(
+                    c.args[0] in ("image", "volume", "ps")
+                    for c in docker.call_args_list
+                )
+            )
 
     def test_import_cannot_launch_before_identity_check(self):
         self.pull()

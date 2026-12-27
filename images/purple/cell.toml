@@ -1,5 +1,5 @@
-# Purple 0.1.0. Requires the matching worker in the host cache.
-image = "sha256:c1c223b832ee4087cbea22d2172f59b7d4d79706e2e0ffa596ef21bc09d5f3c8"
+# Purple 0.2.0. Requires the matching worker in the host cache.
+image = "sha256:ad49a20bb5b272ac40dcb9ecac4ecbf010b0cf6a2dfb8e2e2270b37ebd6d24f3"
 model = "1214"
 cpus = 4
 memory = "8GiB"

@@ -47,6 +47,8 @@ def version(value):
 def install_templates(source, dest, *, preview=False):
     """Replace managed files atomically. Only retire known legacy templates."""
     retired = {"egress.py", "sniproxy.conf"}
+    if not os.path.lexists(source / "services.local.json"):
+        retired.add("services.local.json")
     exists = os.path.lexists(dest)
     for folder in (source, dest) if exists or not preview else (source,):
         if folder.is_symlink() or not folder.is_dir():

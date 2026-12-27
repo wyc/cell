@@ -1,4 +1,57 @@
 {
+  "ad49a20bb5b272ac40dcb9ecac4ecbf010b0cf6a2dfb8e2e2270b37ebd6d24f3": {
+    "amd64": {
+      "layers": [
+        [
+          "c2e60ea24bcdbbeb12d7d5afb0c6207dfb8fa1b72ad19b11b4bcc8cd6ff53c43",
+          64143360
+        ],
+        [
+          "40b563f793b0635c42e1cf0b8b9e77c07ba681879f1f86caae1020f7e32f2bf6",
+          350382080
+        ],
+        [
+          "66ee9991051f747c1e1ea138e18dc197aed14f32f016d633fbff6140c6cce93f",
+          411258880
+        ],
+        [
+          "c317cc1580ee9e4223444766b88d62ea8a184ca35a503f302e9e25a0528fe25f",
+          1014282240
+        ],
+        [
+          "96d46d0f39854314086f2d0281e2a18476a7f35a3b1b0e143a2747424125c2cd",
+          700600320
+        ]
+      ],
+      "tree": "5114d347e44f14972cc521274dae0d6302b8a2f3db5a49748025aae04757510e"
+    },
+    "arm64": {
+      "layers": [
+        [
+          "9e6efe7265b7f8685b795a5a86b3e963f59cbb4d10caf1a594d4958f6f9e9a68",
+          76728320
+        ],
+        [
+          "d891fca52884fbfc13bd21e4350757cd3b76e30dbdf0b90f9cdea26507cd22ad",
+          324966400
+        ],
+        [
+          "d94cd166b6ad061aff5997568b2b3011147c7c61d30af17c0455bbb27b92f2c5",
+          385597440
+        ],
+        [
+          "e40fb7c485de3731a23a7781e50b934aed180f0538aba55b39647e4f06429a76",
+          864880640
+        ],
+        [
+          "94b2ab17bb826a456681390269c3af80eae8dc1af5c729cbdf02bf21b14f60e1",
+          595015680
+        ]
+      ],
+      "tree": "0a2e047a1b3bee16b656724e47861271ea98c03447054914dc9bcc1a257ffb3d"
+    },
+    "version": "0.2.0"
+  },
   "c1c223b832ee4087cbea22d2172f59b7d4d79706e2e0ffa596ef21bc09d5f3c8": {
     "amd64": {
       "layers": [

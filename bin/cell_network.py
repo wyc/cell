@@ -29,9 +29,15 @@ LOCKDOWN = (
 VZ_CLONE = LOCKDOWN + " | .ssh.overVsock = false"
 
 
-def sharing_issues(config):
+def sharing_issues(config, volume=None):
     issues = []
-    if config.get("additionalDisks") or config.get("copyToHost"):
+    disks = config.get("additionalDisks") or []
+    expected = volume.config() if volume else []
+    if (
+        disks != expected
+        or (expected and disks[0]["format"] is not expected[0]["format"])
+        or config.get("copyToHost")
+    ):
         issues.append("shared_disk_or_copy")
     ssh = config.get("ssh", {})
     if not isinstance(ssh, dict) or any(
@@ -74,7 +80,7 @@ def issues(config, c, platform, *, shares=None):
     """Inspect effective settings, including Lima defaults, before VM startup."""
     if not isinstance(config, dict) or not config:
         return ["missing_configuration"]
-    problems = sharing_issues(config)
+    problems = sharing_issues(config, c.get("_volume"))
     if platform not in ("linux", "darwin") or config.get("vmType") != (
         "qemu" if platform == "linux" else "vz"
     ):
@@ -173,7 +179,7 @@ def report(name, status, problems, platform, route, as_json, *, profiles=None):
             )
         )
         if profiles:
-            print("Available offline profiles (select with --network)")
+            print("Available network profiles (select with --network)")
             for profile, row in profiles.items():
                 features = []
                 if row["dependencies"]:
@@ -183,7 +189,9 @@ def report(name, status, problems, platform, route, as_json, *, profiles=None):
                 if row["services"]:
                     features.append(f"{row['services']} services")
                 if row["fixtures"]:
-                    features.append(f"{row['fixtures']} HTTP fixtures")
+                    features.append(f"{row['fixtures']} local fixtures")
+                if row.get("reads"):
+                    features.append("live reads " + ", ".join(row["reads"]))
                 print(f"  {profile}    " + (", ".join(features) or "private loopback"))
         print("Configured inference    " + route)
         print("Configuration only. No VM or network test was started.")
@@ -300,18 +308,34 @@ def check_linux_route(root, c, session, guest, socket_factory):
     with socket.socket() as outside:
         outside.bind((LOCAL, c["port"]))
         outside.listen(1)
-        token = check_route(
-            root, c, session, guest, False, socket_factory=socket_factory
-        )
-        if select.select([outside], [], [], 0)[0]:
-            raise ValueError(
-                "Host listener observed unexpected traffic. "
-                + host_observation(outside, token)
+        token = secrets.token_bytes(32)
+        try:
+            check_route(
+                root,
+                c,
+                session,
+                guest,
+                False,
+                socket_factory=socket_factory,
+                token=token,
             )
+        finally:
+            # A misrouted challenge would also fail the private exchange.
+            # Check the host listener even when that exchange never completed.
+            # A local connect may finish before the kernel marks the
+            # listening socket readable. Bound the final observation window.
+            if select.select([outside], [], [], 0.25)[0]:
+                raise ValueError(
+                    "Host listener observed unexpected traffic. "
+                    + host_observation(outside, token)
+                )
 
 
-def check_route(root, c, session, guest, blocked, *, socket_factory=socket.socket):
-    token = secrets.token_bytes(32)
+def check_route(
+    root, c, session, guest, blocked, *, socket_factory=socket.socket, token=None
+):
+    if token is None:
+        token = secrets.token_bytes(32)
     stop = threading.Event()
     observed = []
     errors = []
@@ -354,6 +378,7 @@ def check_route(root, c, session, guest, blocked, *, socket_factory=socket.socke
                     "-c",
                     RELAY,
                     str(c["port"]),
+                    no_start=True,
                     input=token,
                     capture_output=True,
                     timeout=20,
@@ -365,7 +390,6 @@ def check_route(root, c, session, guest, blocked, *, socket_factory=socket.socke
         (b"blocked", []) if blocked else (b"allowed", [True])
     ):
         raise ValueError("host and relay did not confirm the expected network boundary")
-    return token
 
 
 if __name__ == "__main__":

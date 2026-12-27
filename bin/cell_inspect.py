@@ -589,6 +589,25 @@ def report(
         print(f"Network  {network['profile']}  ·  worker policy  private loopback")
         print("  Services started  " + (", ".join(network["services"]) or "none"))
         print("  Local text preview  " + ("active" if network["preview"] else "off"))
+        if reads := network.get("reads"):
+            print("  HTTPS read channel  " + reads["state"])
+            for op, row in reads["operations"].items():
+                elapsed = (
+                    str(row["last_ms"]) + "ms" if row["last_ms"] else "unavailable"
+                )
+                print(
+                    f"  Live read {op}  {row['requests']}/{row['limit']} requests  {row['bytes']} response bytes  Last {elapsed}  Failed {row['failed']}  Denied {row['denied']}"
+                    + ("  In progress" if row["in_progress"] else "")
+                )
+            print(f"  Unknown read denials  {reads['unknown_denials']}")
+            if trace := reads.get("trace"):
+                print(
+                    f"  Recent broker decisions  {len(trace['events'])} retained, {trace['overwritten']} overwritten"
+                )
+                for event in trace["events"]:
+                    print(
+                        f"    +{event['at_s']}s  {event['operation'] or 'unknown'}  {event['outcome']}  {event['elapsed_ms']}ms"
+                    )
         print("  Guest startup checks  " + network["guest_checks"])
         print(
             "  Host enforcement untested in this session. Run cell test network "
@@ -846,6 +865,7 @@ _PHASES = (
     "Checking outbox",
     "Waiting for repair",
     "Starting services",
+    "Opening encrypted storage",
 )
 # Separate range so an autosave update cannot clear the launcher phase.
 _SAVE_OFFSET = 32
@@ -881,6 +901,14 @@ SAVE_HINTS = {
 }
 _REASONS = tuple(SAVE_HINTS)
 _progress = contextvars.ContextVar("progress", default=None)
+_current_phase = contextvars.ContextVar("current_phase", default=None)
+
+
+def _remember_phase(exc):
+    # A finally block can publish Cleanup before the launcher sees the failure.
+    label = _current_phase.get()
+    if label in _PHASES and not hasattr(exc, "_cell_phase"):
+        exc._cell_phase = label
 
 
 @contextlib.contextmanager
@@ -888,10 +916,15 @@ def progress(home, name):
     path = home / "logs" / "locks" / (name + ".phase")
     fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     token = _progress.set(fd)
+    phase_token = _current_phase.set(None)
     try:
         phase("Preparing")
         yield
+    except Exception as exc:
+        _remember_phase(exc)
+        raise
     finally:
+        _current_phase.reset(phase_token)
         _progress.reset(token)
         os.close(fd)
         path.unlink(missing_ok=True)
@@ -910,7 +943,12 @@ def _publish_state(fd, offset, labels, label):
 
 
 def phase(label):
-    _publish_state(_progress.get(), 0, _PHASES, label)
+    fd = _progress.get()
+    if fd is not None:
+        if label == "Cleanup" and (exc := sys.exc_info()[1]) is not None:
+            _remember_phase(exc)
+        _current_phase.set(label)
+        _publish_state(fd, 0, _PHASES, label)
 
 
 def valid_version(value):
@@ -1006,6 +1044,130 @@ def _network(fd):
         )
 
 
+# As with the network labels, publish only bounded counters through advisory
+# locks. No data is written to the phase file, even if the launcher is killed.
+_READ_START = 11000
+_READ_FIELDS = (
+    "requests",
+    "limit",
+    "denied",
+    "failed",
+    "bytes",
+    "max_bytes",
+    "last_ms",
+    "in_progress",
+)
+_READ_STATES = ("starting", "open", "closed")
+# Keep counters and the optional read history inside one revision. Slots
+# contain only approved operation indices, outcomes and relative times.
+_RECENT = _READ_START + 4 * 2400 + 128
+_DECISIONS = ("allowed", "denied", "failed")
+_READ_SPAN = _RECENT - _READ_START + 160 + 16 * 264
+
+
+@contextlib.contextmanager
+def read_counters(broker=None):
+    fd = _progress.get()
+    revision = 0
+
+    def publish(rows, unknown, state):
+        nonlocal revision
+        if fd is None:
+            return
+
+        def mark(slot):
+            fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, slot)
+
+        def number(slot, n):
+            for i in range(8):
+                mark(slot + 16 * i + ((n >> (i * 4)) & 15))
+
+        with contextlib.suppress(OSError):
+            fcntl.lockf(fd, fcntl.LOCK_UN, _READ_SPAN, _READ_START)
+            revision += 1
+            for i, (name, row) in enumerate(rows.items()):
+                start = _READ_START + 128 + 2400 * i
+                mark(start + len(name))
+                for j, c in enumerate(name):
+                    mark(start + 32 + j * len(_NET_LABELS) + _NET_LABELS.index(c))
+                for j, field in enumerate(_READ_FIELDS):
+                    number(start + 1200 + 128 * j, row[field])
+            if broker is not None and broker.recent.maxlen:
+                mark(_RECENT)
+                mark(_RECENT + 1 + len(broker.recent))
+                number(_RECENT + 32, broker.overwritten)
+                for i, (op, outcome, at, duration) in enumerate(broker.recent):
+                    slot = _RECENT + 160 + 264 * i
+                    mark(slot + op)
+                    mark(slot + 5 + _DECISIONS.index(outcome))
+                    number(slot + 8, at)
+                    number(slot + 136, duration)
+            mark(_READ_START + 1 + len(rows))
+            mark(_READ_START + 8 + unknown)
+            mark(_READ_START + 73 + _READ_STATES.index(state))
+            # Sequence number prevents splicing observations across requests.
+            for i in range(3):
+                mark(_READ_START + 76 + 16 * i + ((revision >> (4 * i)) & 15))
+            mark(_READ_START)
+
+    try:
+        yield publish
+    finally:
+        if fd is not None and revision:
+            with contextlib.suppress(OSError):
+                fcntl.lockf(fd, fcntl.LOCK_UN, _READ_SPAN, _READ_START)
+
+
+def _read_counters(fd):
+    def value(slot, labels):
+        n = _state(fd, slot, labels)
+        if n is None:
+            raise LookupError
+        return n
+
+    def version():
+        value(_READ_START, (True,))
+        return tuple(value(_READ_START + 76 + 16 * i, range(16)) for i in range(3))
+
+    def number(slot):
+        return sum(value(slot + 16 * i, range(16)) << (4 * i) for i in range(8))
+
+    try:
+        before = version()
+        count = value(_READ_START + 1, range(5))
+        unknown = value(_READ_START + 8, range(65))
+        state = value(_READ_START + 73, _READ_STATES)
+        rows = {}
+        for i in range(count):
+            start = _READ_START + 128 + 2400 * i
+            name = "".join(
+                value(start + 32 + j * len(_NET_LABELS), _NET_LABELS)
+                for j in range(value(start, range(32)))
+            )
+            rows[name] = {
+                k: number(start + 1200 + 128 * j) for j, k in enumerate(_READ_FIELDS)
+            }
+        result = dict(operations=rows, unknown_denials=unknown, state=state)
+        if _state(fd, _RECENT, (True,)):
+            events = []
+            for i in range(value(_RECENT + 1, range(17))):
+                slot = _RECENT + 160 + 264 * i
+                op = value(slot, range(len(rows) + 1))
+                events.append(
+                    dict(
+                        operation=list(rows)[op - 1] if op else None,
+                        outcome=value(slot + 5, _DECISIONS),
+                        at_s=number(slot + 8),
+                        elapsed_ms=number(slot + 136),
+                    )
+                )
+            result["trace"] = dict(events=events, overwritten=number(_RECENT + 32))
+        if before == version():
+            return result
+    except LookupError:
+        return None
+
+
 def save_reporter():
     # The pool thread has a different context. Its lifetime is bounded by
     # autosaving(), which joins the writer before this fd can be closed.
@@ -1042,6 +1204,8 @@ def live_progress(home, name):
         if label := _state(fd, 0, _PHASES):
             result["phase"] = label
         if network := _network(fd):
+            if reads := _read_counters(fd):
+                network["reads"] = reads
             result["network"] = network
         if save := _state(fd, _SAVE_OFFSET, _SAVES):
             result["autosave"] = save

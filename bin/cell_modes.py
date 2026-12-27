@@ -8,6 +8,7 @@ import runpy
 from dataclasses import dataclass
 from pathlib import Path
 
+from cell_cli import UserError
 from cell_store import read, MAX_BLOB, report_names
 from cell_labels import RESERVED as RESERVED, validate_label
 
@@ -43,12 +44,16 @@ def resolve(
 ):
     if incognito:
         if workspace is not None or fresh or chat is not None:
-            raise ValueError("incognito cannot attach workspace state")
+            raise ValueError(
+                "Use --incognito without a saved workspace, --fresh or --chat."
+            )
         return LaunchPolicy("incognito", None, None, save_out, receipts)
     if receipts:
         raise ValueError("--receipts requires --incognito")
-    if save_out or (fresh and chat is not None):
-        raise ValueError("conflicting session options")
+    if save_out:
+        raise ValueError("--save-out requires --incognito.")
+    if fresh and chat is not None:
+        raise ValueError("Choose either --fresh or --chat.")
     if chat is not None and not re.fullmatch("[0-9a-f]{32}|[1-9][0-9]{0,8}", chat):
         raise ValueError("Use a positive chat number or a full chat ID")
     return LaunchPolicy(
@@ -62,8 +67,11 @@ def resolve(
 def prompt(stream):
     data = stream.read(MAX_PROMPT + 1)
     if not data.strip() or len(data) > MAX_PROMPT or b"\0" in data:
-        raise ValueError("invalid prompt")
-    data.decode("utf-8")
+        raise UserError("Supply a nonempty prompt up to 1 MiB without NUL bytes.")
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise UserError("Supply the prompt as UTF-8 text.") from None
     return data
 
 

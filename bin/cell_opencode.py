@@ -18,7 +18,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cell_prompt
-from cell_cli import NEAR_DEFAULT
+from cell_cli import NEAR_DEFAULT, UsageError, failure, message
 
 
 def export_near(executable):
@@ -482,6 +482,10 @@ def worker_handoff(service, args, workspace):
         argv.append("--shell")
     if args.keep_warm:
         argv.append("--keep-warm")
+    if getattr(args, "volume", False):
+        argv.append("--volume")
+    if getattr(args, "temporary_services", False):
+        argv.append("--temporary-services")
     if args.template:
         argv.extend(["--template", args.template])
     if args.incognito:
@@ -490,10 +494,14 @@ def worker_handoff(service, args, workspace):
         argv.extend(["-w", args.workspace])
     if getattr(args, "network", None):
         argv.extend(["--network", args.network])
+    if getattr(args, "network_trace", False):
+        argv.append("--trace")
     if getattr(args, "preview", None) is not None:
         argv.extend(["--preview", str(args.preview)])
     for name in getattr(args, "services", None) or ():
         argv.extend(["--service", name])
+    if getattr(args, "service_batches", None):
+        argv.extend(["--service-batches", args.service_batches])
     for mount in args.mounts or ():
         argv.extend(["--mount", mount.spec])
     if args.cmd == "shell" and not args.input:
@@ -505,7 +513,12 @@ def worker_handoff(service, args, workspace):
         if getattr(args, "cow", False):
             argv.append("--cow")
         argv.append("--directory-stdin")
-        frames.append(snapshot(args.input, False))
+        try:
+            frames.append(snapshot(args.input, False))
+        except OSError as exc:
+            raise SystemExit(
+                "cell: " + failure(exc, stage="Cannot read the input directory")
+            ) from None
         print(
             ("Editable /project" if getattr(args, "cow", False) else "Read-only /input")
             + " includes hidden, ignored and sensitive files.",
@@ -547,6 +560,13 @@ def main():
     cli = runpy.run_path(str(Path(__file__).with_name("cell")))
     sys.argv[0] = "cell"
     args = cli["parse_cli"](argv.copy())
+    if getattr(args, "compose", None) is not None or getattr(args, "plan", False):
+        import cell_environment
+
+        try:
+            argv, args = cell_environment.operator(cli, argv, args)
+        except ValueError as exc:
+            raise SystemExit("cell: " + failure(exc)) from None
     if args.cmd == "auth-list":
         return os.execv(service[0], [*service, *argv])
     if args.cmd == "auth-default":
@@ -580,7 +600,7 @@ def main():
         try:
             argv = cli["cell_mounts"].forward(argv, args.mounts)
         except ValueError as exc:
-            raise SystemExit(f"cell: {exc}") from None
+            raise SystemExit("cell: " + failure(exc)) from None
     if args.cmd == "new" and args.config:
         try:
             argv = ["new", args.name, *cli["cell_resources"].recipe(args.config)]
@@ -589,7 +609,9 @@ def main():
             elif args.print_generation:
                 argv.append("--print-generation")
         except (ValueError, OSError) as exc:
-            raise SystemExit(f"cell: cannot load recipe. {ascii(str(exc))}") from None
+            raise SystemExit(
+                "cell: " + failure(exc, stage="Cannot load recipe")
+            ) from None
         args = cli["parse_cli"](argv.copy())
     if (
         args.cmd == "images"
@@ -605,7 +627,9 @@ def main():
                 service, index, image, lambda digest: wb.regular_file(blobs / digest)
             )
         except (ValueError, OSError, KeyError, TypeError) as exc:
-            raise SystemExit(f"cell: cannot load image. {ascii(str(exc))}") from None
+            raise SystemExit(
+                "cell: " + failure(exc, stage="Cannot load image")
+            ) from None
     if getattr(args, "test_inference", False):
         check_recording()
     if args.cmd == "trust" and (
@@ -644,10 +668,10 @@ def main():
         try:
             raise SystemExit(directory_session(user, launcher, args))
         except ValueError as exc:
-            raise SystemExit(f"cell: {exc}") from None
-        except (OSError, subprocess.CalledProcessError):
+            raise SystemExit("cell: " + failure(exc)) from None
+        except (OSError, subprocess.SubprocessError) as exc:
             raise SystemExit(
-                "cell: Directory operation failed. Check access to the input directory."
+                "cell: " + failure(exc, stage="Directory input failed")
             ) from None
     if args.cmd in ("open", "run", "shell", "exec", "credential"):
         cli["validate_label"](args.name)
@@ -671,7 +695,7 @@ def main():
         try:
             cli["check_launch_trust"](args, report["model"])
         except cli["ModelSetupError"] as exc:
-            raise SystemExit(f"cell: {exc}") from None
+            raise SystemExit("cell: " + message(str(exc))) from None
         if getattr(args, "test_inference", False) and (
             cli["cell_providers"].remote(report["model"])
             or (report["model"] == cli["cell_local"].MODEL) != args.local_only
@@ -712,7 +736,7 @@ def main():
             workspace = cell_key_operator.prepare(api, service, launcher, args, argv)
     except (OSError, ValueError) as exc:
         raise SystemExit(
-            f"Cell workspace key setup failed. {ascii(str(exc))}"
+            "cell: " + failure(exc, stage="Workspace key setup failed")
         ) from None
     if args.cmd == "prepare-deps":
         check_recording()
@@ -722,7 +746,7 @@ def main():
             )
         except (ValueError, OSError, EOFError, getpass.GetPassWarning) as exc:
             raise SystemExit(
-                f"cell: network preparation failed. {ascii(str(exc))}"
+                "cell: " + failure(exc, stage="Network preparation failed")
             ) from None
     if args.cmd == "images" and args.action == "pull" and args.name:
         try:
@@ -731,7 +755,7 @@ def main():
             )
         except (ValueError, OSError, TimeoutError) as exc:
             raise SystemExit(
-                f"cell: service image preparation failed. {ascii(str(exc))}"
+                "cell: " + failure(exc, stage="Service image preparation failed")
             ) from None
     if args.cmd == "deliveries":
         import cell_output
@@ -744,12 +768,12 @@ def main():
                 return cell_export.operator(service, args, workspace)
             return cell_output.operator(service, args, workspace)
         except (OSError, ValueError) as exc:
-            raise SystemExit(f"cell: {ascii(str(exc))}") from None
+            raise SystemExit("cell: " + failure(exc)) from None
     if args.cmd in ("shell", "exec"):
         try:
             return worker_handoff(service, args, workspace)
         except ValueError as exc:
-            raise SystemExit(f"cell: {exc}") from None
+            raise SystemExit("cell: " + failure(exc)) from None
     executable = shutil.which("opencode")
     if report is not None:
         if cli["cell_providers"].remote(report["model"]):
@@ -853,5 +877,16 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         sys.exit(130)
-    except (ValueError, OSError, KeyError, TypeError):
-        sys.exit("Cell launcher failed. Check options and credential settings.")
+    except UsageError as exc:
+        print("cell: " + str(exc), file=sys.stderr)
+        sys.exit(2)
+    except (
+        ValueError,
+        OSError,
+        KeyError,
+        TypeError,
+        EOFError,
+        subprocess.SubprocessError,
+    ) as exc:
+        private = any(arg in ("--incognito", "--ephemeral") for arg in sys.argv)
+        sys.exit("cell: " + failure(exc, private=private, stage="Launcher failed"))

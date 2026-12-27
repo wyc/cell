@@ -58,6 +58,50 @@ def inference_failure(output):
     return "inference_run_failed"
 
 
+def linux_vm_failure(output):
+    # All three probes boot a guest. Only consider diagnostics from the
+    # current probe, and never include child text or peer data in a report.
+    for marker, stage in (
+        (b"PASS forced interruption.", "cleanup"),
+        (b"Checking private storage after forced interruption", "interrupt"),
+        (b"Checking private storage after normal exit", "privacy"),
+        (b"Testing ", "network"),
+    ):
+        _, found, current = output.rpartition(marker)
+        if found:
+            break
+    else:
+        return "linux_vm_preflight_failed"
+    if stage == "cleanup":
+        return "linux_vm_cleanup_failed"
+    for message, cause in (
+        (b"synthetic relay challenge reached the host", "host_challenge"),
+        (b"First host connection closed without data", "host_empty_connection"),
+        (
+            b"First host connection contained a partial challenge",
+            "host_partial_challenge",
+        ),
+        (b"First host connection contained different data", "host_other_data"),
+        (b"Host listener observed unexpected traffic", "host_traffic"),
+        (b"host and relay did not confirm", "relay"),
+        (b"network test did not stop", "shutdown"),
+        (b"Guest startup failed during", "guest_checks"),
+        (b"Guest startup checks", "guest_checks"),
+        (b"VM process outside the private network namespace", "namespace"),
+        (b"Cannot confirm KVM acceleration", "kvm"),
+        (b"synthetic session marker persisted", "marker"),
+        (b"cell storage changed during private check", "storage"),
+        (b"Scanning the stopped disposable disk", "scan_or_cleanup"),
+    ):
+        if message in current:
+            return f"linux_vm_{stage}_{cause}_failed"
+    if b"Starting the isolated VM" in current and b"Boot and SSH" not in current:
+        return f"linux_vm_{stage}_startup_failed"
+    if stage == "network" and b"Starting the isolated VM" not in current:
+        return "linux_vm_clone_failed"
+    return f"linux_vm_{stage}_failed"
+
+
 def run(*cmd, expect=None, timeout=300, failure="command_failed"):
     proc = subprocess.run(
         cmd,
@@ -68,27 +112,17 @@ def run(*cmd, expect=None, timeout=300, failure="command_failed"):
         timeout=timeout,
     )
     if proc.returncode:
+        if (
+            cmd == ("cell", "test", "vm")
+            and b"Host listener observed unexpected traffic" in proc.stdout
+        ):
+            raise CheckFailed(linux_vm_failure(proc.stdout))
         if b"sandbox_apply" in proc.stdout or b"Operation not permitted" in proc.stdout:
             raise CheckFailed("permission_denied")
         if cmd == PROBE:
             raise CheckFailed(inference_failure(proc.stdout))
         if cmd == ("cell", "test", "vm"):
-            for marker, reason in (
-                (b"PASS forced interruption.", "linux_vm_cleanup_failed"),
-                (
-                    b"Checking private storage after forced interruption",
-                    "linux_vm_interrupt_failed",
-                ),
-                (
-                    b"Checking private storage after normal exit",
-                    "linux_vm_privacy_failed",
-                ),
-                (b"Starting the isolated VM", "linux_vm_network_failed"),
-                (b"Testing ", "linux_vm_clone_failed"),
-            ):
-                if marker in proc.stdout:
-                    raise CheckFailed(reason)
-            raise CheckFailed("linux_vm_preflight_failed")
+            raise CheckFailed(linux_vm_failure(proc.stdout))
         if cmd[:3] == ("cell", "image", "prepare"):
             for message, reason in (
                 (
@@ -616,6 +650,7 @@ class Qualification:
         required = [
             "create",
             "replay",
+            "https_fixture",
             "fixture_and_preview",
             "network_lifecycle",
             "npm_prepared",
@@ -632,8 +667,15 @@ class Qualification:
         required += [
             "project_resume_and_patch",
             "service_image_preparation",
+            "volume_create",
+            "services_redis_first",
+            "services_postgres_first",
+            "service_interrupt_ready",
             "service_interrupt",
             "services_and_separation",
+            "volume_committed",
+            "volume_interrupt",
+            "volume_resume",
             "stopped",
             "delete",
         ]

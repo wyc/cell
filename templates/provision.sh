@@ -14,8 +14,8 @@ apt-get install -y --no-install-recommends software-properties-common
 add-apt-repository -y universe
 apt-get update
 apt-get install -y --no-install-recommends \
-  ca-certificates curl gnupg git jq ripgrep python3 python3-venv python3-pip \
-  nftables dnsmasq openssh-client bubblewrap iproute2 util-linux tini mawk python3-seccomp python3-h11
+  ca-certificates openssl curl gnupg git jq ripgrep python3 python3-venv python3-pip \
+  cryptsetup-bin e2fsprogs kmod nftables dnsmasq openssh-client bubblewrap iproute2 util-linux tini mawk python3-seccomp python3-h11
 
 # Use apt repository signatures without executing a downloaded setup script.
 # NodeSource key delivery still relies on HTTPS during a clean build.
@@ -84,7 +84,7 @@ chown -R "$AGENT:$AGENT" /home/$AGENT
 install -m 755 "$STAGE/cell-check" /usr/local/sbin/cell-check
 install -m 644 "$STAGE/tool_worker.py" "$STAGE/tool_mcp.py" /usr/local/sbin/
 install -m 700 "$STAGE/runner.py" /usr/local/sbin/workspace
-install -m 600 "$STAGE/work_paths.py" "$STAGE/services.py" /usr/local/sbin/
+install -m 600 "$STAGE/work_paths.py" "$STAGE/services.py" "$STAGE/volume.py" /usr/local/sbin/
 install -m 644 "$STAGE/replay.py" /usr/local/sbin/
 install -D -m 755 "$STAGE/cell-session" /usr/local/libexec/check
 install -D -m 755 "$STAGE/cell-test" /usr/local/libexec/network-test

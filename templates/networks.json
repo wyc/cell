@@ -1,7 +1,22 @@
 {
   "profiles": {
     "isolated": {},
+    "data": {"services": ["postgres", "redis"]},
     "replay": {"dependencies": true},
+    "staging": {
+      "fixtures": {
+        "orders": {
+          "host": "orders.test",
+          "port": 8443,
+          "routes": [
+            {"method": "GET", "path": "/", "status": 200, "type": "text/html", "body": "<!doctype html><title>Orders</title><h1>Test orders</h1>\n"},
+            {"method": "GET", "path": "/v1/orders", "status": 200, "body": "{\"orders\":[{\"id\":42}]}\n"},
+            {"method": "POST", "path": "/v1/orders", "status": 201, "body": "{\"id\":43}\n"},
+            {"method": "GET", "path": "/v1/outage", "status": 503, "delay_ms": 250, "body": "{\"error\":\"temporarily unavailable\"}\n"}
+          ]
+        }
+      }
+    },
     "outage": {
       "fixtures": {
         "orders": {"port": 18081, "status": 503, "delay_ms": 250, "body": "{\"error\":\"temporarily unavailable\"}"}

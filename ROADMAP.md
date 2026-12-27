@@ -18,15 +18,15 @@ Keep package resolution, language-specific setup, tool installation and registry
 
 Before wider use, run a synthetic session across an attestation renewal, a temporary provider outage and an interruption. Verify that unverified replies stay blocked and the last completed work survives. Check that a new developer can start, export, resume and delete a project using the guide alone.
 
-## 4.32 RC2 · Offline checks passed, live qualification pending
+## 4.32 RC2 · macOS qualified and Linux development passed
 
-On 2026-12-26 the macOS arm64 offline gate passed 18 checks including 849 unit tests on runtime `6c367bbdc329`. An earlier combined Mac development pilot completed all 17 steps, including service separation and pilot deletion. Its forced stop reported a busy guest mount. The runtime above changes emergency shutdown ordering and the pilot now rejects that warning. Repeat the service test and the [full release gate](docs/RELEASE.md) on the updated installation before promotion.
+**2026-12-27.** The [RC2 results](docs/RELEASE.md#rc2-results) cover all 63 Mac checks and the separate 21-step native Linux development pilot. Both platforms recovered acknowledged Redis and PostgreSQL updates after a forced stop, restored worker cache and disk markers, isolated incognito data and removed their test generations.
 
-The Linux x86_64 service base passed its engine check. The first development gate exited before the package and service pilot. Repeat the [Linux gate](docs/RELEASE.md#linux-development-gate) and keep its verdict separate from nested Ubuntu arm64 results.
+Before wider deployment, repeat the Mac gate with the stock catalog and test Linux inference independently. Exercise abrupt host loss, interrupted disk rekey, restore from application backups and cleanup after a disconnected operator session. The four-service startup benchmark passed the cold target and missed the warm target by 175 ms. Collect more samples before tuning.
 
 ## 4.33 · Python maintainability
 
-Keep the public CLI, stored workspaces and isolation policy compatible with RC1. Make each change small enough to review and qualify independently. Use the tagged RC1 behavior as the reference.
+Keep the public CLI, stored workspaces and isolation policy compatible with RC2. Make each change small enough to review and qualify independently. Use the qualified RC2 behavior as the reference.
 
 1. **Establish the baseline.** Add a shared Python project configuration, reproducible development dependencies and CI for the host and guest alongside the image checks. Provide Make targets for formatting, linting, type checks, unit tests, branch coverage and qualification. Use Ruff and one strict type checker for new core modules. Keep developer tools out of the installed runtime.
 2. **Make the launcher importable.** Keep a thin executable. Extract command parsing, dispatch and presentation in stages. Pass paths, clocks, storage and VM operations explicitly. Replace dynamic launcher loading in the operator, watchdog and standby worker, then migrate tests away from patching function globals. Cover package installation and release fingerprinting as modules move.
@@ -34,7 +34,7 @@ Keep the public CLI, stored workspaces and isolation policy compatible with RC1.
 4. **Centralize VM ownership.** Define a small backend interface around Lima. Document legal transitions, lock order and cleanup obligations from clone through standby, handoff, shutdown and recovery. Reconcile recorded intent with observed VM state and generation ownership after interruptions. Keep platform-specific enforcement explicit.
 5. **Prove behavior as components move.** Add CLI compatibility fixtures, previous workspace formats, backend contract tests, deterministic clocks, stateful tests and injected storage and provider failures. Exercise concurrent stops, interrupted checkpoints and repeated standby cycles. Split guest setup, restrictions and command execution behind tested interfaces. Profile before optimizing.
 
-**Done when** RC1's 790 unit tests and 61 qualification checks remain covered and pass alongside the new tests. Existing workspaces open without migration. Production code imports the application directly. New core modules pass strict type checks. Preserve the release timing targets and isolation checks without adding a mandatory service. Compare cold and warm timings on the same host and investigate regressions before release.
+**Done when** RC2's 924 unit tests and 63 qualification checks remain covered and pass alongside the new tests. Existing workspaces open without migration. Production code imports the application directly. New core modules pass strict type checks. Preserve the release timing targets and isolation checks without adding a mandatory service. Compare cold and warm timings on the same host and investigate regressions before release.
 
 ## 4.34 proposal · Bring your own OCI worker
 
@@ -47,20 +47,28 @@ Today, [Cell loads pinned workers](docs/MANAGEMENT.md#reuse-a-local-build) from 
 
 **Done when** a developer can build, validate, load, run, upgrade and roll back a compatible worker without editing Cell source or granting it extra privileges. Cell controls the command, mounts, user and network. Never mount the host container socket.
 
+## Network development pilot
+
+Keep the same workflow for command-line tools, data pipelines, background jobs and servers. Interactive browser previews are outside Cell’s scope. The existing `--preview` option stays limited to the text of one HTTP response.
+
+The checkout includes [network plans, service profiles, Compose selection, offline HTTPS sites and named HTTPS reads](docs/NETWORK-PROFILES.md). Use `cell inspect` for live read counters and model relay activity. Private loopback packet accounting is outside this pilot. No shipped profile permits live worker reads.
+
+**Acceptance.** Use a synthetic upstream to check an approved read, denial, timeout, byte and request limits, revocation and cleanup. Check that the upstream sees only the approved request, that diagnostics omit synthetic secrets, and that no incognito counters survive exit. Exercise the same environment from a shell and an unattended command on both supported hosts. Verify service startup order, persistent data and private-session separation.
+
 ## Network policy across releases
 
 Preserve the [existing network boundary](docs/NETWORK.md). The worker can use its own loopback. It has no direct Internet, external DNS, LAN, host or cross-project access. The controller uses a separate model relay. A hosted model can receive content read by tools, including during incognito sessions.
 
 - RC2 shows live network selections and distinguishes guest startup checks from independent host enforcement tests. Repeat enforcement tests for cold starts, standby handoffs and worker upgrades.
 - Keep image pulls on the operator side. An image, repository or agent cannot request wider access. A failed inference check must never enable a different provider or relax isolation.
-- The [development pilot](docs/DEVELOPMENT.md) adds optional private Redis and PostgreSQL, one operator-specified HTTPS download, editable snapshots, background jobs and additive OCI layers. Qualify these on macOS and Linux, including forced cleanup, before enabling services in a base. General Internet access, host port publishing, deep packet inspection and package proxies remain out of scope.
+- The [development pilot](docs/DEVELOPMENT.md) adds optional private Redis and PostgreSQL, one operator-specified HTTPS download, editable snapshots, background jobs and additive OCI layers. Repeat the service recovery checks on each target host after changing the engine or storage policy. General Internet access, host port publishing, deep packet inspection and package proxies remain out of scope.
 - The [RC2 development gate](docs/RELEASE.md) covers browser disconnects, cross-origin denial, preview teardown, offline packages, service interruption and next-session separation. Keep the native Linux report separate. Test credential rotation with an approved integration before using a real private resource.
 
 ## Independent validation tracks
 
 ### Single-node pilot
 
-[Local Qwen](docs/LOCAL.md) keeps execution and inference on one host. The [Linux VM pilot](docs/LOCAL.md#linux-vm-pilot) passed on nested Ubuntu ARM64 with synthetic inputs, including a guest tool turn, normal exit and forced interruption. Next, validate a native x86_64 host, real inference on Linux and host egress enforcement before using sensitive inputs. The remote server roadmap below is separate.
+[Local Qwen](docs/LOCAL.md) keeps execution and inference on one host. The [Linux VM pilot](docs/LOCAL.md#linux-vm-pilot) passed on nested Ubuntu arm64 and native x86_64 with synthetic inputs, including a guest tool turn, normal exit and forced interruption. Next, validate real inference on Linux and host egress enforcement before using sensitive inputs. The remote server roadmap below is separate.
 
 ### Folio document image
 

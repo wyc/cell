@@ -56,6 +56,20 @@ env -i PATH=/usr/bin:/bin HOME=/home/agent LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=
     test "$(sqlite3 :memory: "SELECT 6*7")" = 42
     python3 -IB -c "import cbor2; assert cbor2.loads(cbor2.dumps([42])) == [42]"
     echo "PASS development utilities and CBOR"
+    cc --version
+    c++ --version
+    ld --version
+    pkg-config --version
+    pkg-config --exists openssl sqlite3 zlib
+    printf "%s\n" "#include <openssl/crypto.h>" "#include <sqlite3.h>" "#include <zlib.h>" \
+      "int answer(void) { return OpenSSL_version_num() && sqlite3_libversion_number() && zlibVersion() ? 42 : 0; }" > answer.c
+    cc $(pkg-config --cflags openssl sqlite3 zlib) -c answer.c -o answer.o
+    ar rcs libanswer.a answer.o
+    printf "%s\n" "#include <iostream>" "extern \"C\" int answer(void);" \
+      "int main() { std::cout << answer(); }" > main.cpp
+    c++ main.cpp libanswer.a $(pkg-config --libs openssl sqlite3 zlib) -o answer
+    test "$(./answer)" = 42
+    echo "PASS native C and C++ linking with OpenSSL, SQLite and zlib"
     test ! -w /opt/rust/stable
     rustc --version
     cargo --version
@@ -68,6 +82,15 @@ env -i PATH=/usr/bin:/bin HOME=/home/agent LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=
     test -s liblib.rmeta
     test -s liblib.rlib
     echo "PASS stable Rust and Wasm library compilation"
+    mkdir src
+    printf "%s\n" "[package]" "name=\"link-check\"" "version=\"0.1.0\"" "edition=\"2021\"" > Cargo.toml
+    echo "fn main() { println!(\"cargo:rustc-env=ANSWER=42\"); }" > build.rs
+    echo "fn main() { println!(\"{}\", env!(\"ANSWER\")); }" > src/main.rs
+    export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+    cargo generate-lockfile --offline
+    cargo build --frozen
+    test "$(./target/debug/link-check)" = 42
+    echo "PASS offline Cargo build script and linked Rust executable"
     test ! -w /opt/rust/nightly
     [[ $(rustc +nightly --version) == *nightly* ]]
     [[ $(rustc --version) != *nightly* ]]

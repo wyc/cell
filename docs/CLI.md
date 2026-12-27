@@ -4,6 +4,8 @@ Install from the repository with `sudo ./setup-host.sh` between sessions. Check 
 
 ## Development pilot
 
+Choose an unused project name and a small repository. The first command opens a shell at `/project`. Edit a file and exit the shell before reviewing the diff.
+
 ```sh
 cell run example -m ./repo:cow --shell
 cell diff example
@@ -12,14 +14,33 @@ cell export example --patch ./example.patch
 
 Use the same source snapshot to resume. The agent works in a private copy at `/project`. The [development guide](DEVELOPMENT.md) explains temporary scratch space, job controls, one-file downloads, optional services and limits.
 
-For an existing cell, select an installed [network profile](NETWORK-PROFILES.md) for one run. Preparation may use the host network. Replay stays offline.
+For an existing cell, select an installed [network profile](NETWORK-PROFILES.md) for one run. Review the plan before launch. The shipped profiles keep the worker offline. Only administrator-configured profiles can enable [live HTTPS reads](NETWORK-PROFILES.md#live-https-reads).
 
 ```sh
 cell security network example
+cell run example --network staging --plan
+cell run example --network staging --incognito --trace --shell
+cell run example --network data --plan
+cell run example --compose ./compose.yaml --plan
 cell workspace prepare example ./repo
 cell run example --network replay -m ./repo:cow --shell
 cell run example --network outage --preview 3000 --shell
 ```
+
+With [network tracing](NETWORK-PROFILES.md#trace-a-network-profile), query `curl -sS "$ORDERS_URL/_cell/trace"` in the staging shell. The most recent 64 fixture decisions remain in memory. Named HTTPS reads have a separate 16-event history in `cell inspect NAME` during a saved run. Both histories disappear on exit. This is independent of encrypted model history.
+
+### If a run fails
+
+Use the cell name in place of `NAME`. Run host commands in a separate terminal.
+
+| Symptom | Next step |
+| --- | --- |
+| No cell named NAME | Run `cell ls` or create it with `cell new NAME` before using incognito. |
+| Unknown network profile | List installed profiles with `cell security network NAME`. |
+| Missing network snapshot | Repeat `cell workspace prepare NAME DIR --network PROFILE` with the intended lockfiles. |
+| Busy, boot timeout or cleanup incomplete | Check `cell inspect NAME` before starting another session. |
+| Model verification failed | Check Live inference in `cell inspect NAME` while the session is open. |
+| Save or restore interrupted | After shutdown, check `cell workspace recovery NAME`. For saved runs, check `cell output ls NAME --draft` for interrupted output. |
 
 ## One name per project
 
@@ -62,6 +83,7 @@ printf 'one two three\n' | cell run reading --incognito --exec wc -w
 - `--exec PROGRAM [ARG ...]` passes arguments directly. Place every Cell option before `--exec`. Your host shell still expands unquoted variables and globs. Pipe data to the program or redirect stdin from a file. With terminal stdin the program receives EOF. Use `--shell` for interactive programs.
 - Both worker modes accept a workspace, read-only snapshot or supported live mount. They have no model, chat, inference budget or automatic plaintext release. The worker retains its private loopback. The operator sees program output directly. Treat it as untrusted and keep sensitive values out of command arguments, shell history and redirect targets.
 - Normal runs check for changes about every 20 seconds and save on exit, including a completed program's nonzero exit. After successful collection and cleanup, Cell returns the program's status. A launch, checkpoint or cleanup failure can override it. Incognito skips autosave and discards the entire working tree and outbox.
+- A normal run with `--volume` or any service selection (including a network profile or Compose) enables an [encrypted workspace disk](DEVELOPMENT.md#encrypted-workspace-disk). Future normal runs mount it automatically. Changes to `/data` and declared service volumes are independent of checkpoints. Portable backups exclude them. Incognito never attaches the disk.
 
 ### If a checkpoint fails
 
@@ -79,7 +101,7 @@ After saving a nonempty encrypted outbox, Cell prints the number of files and a 
 
 In `cell inspect NAME --json`, `cell_version` identifies the installed launcher. The running guest reports `guest_version` and `guest_modules_locked` at startup. Both are null for a stopped VM, an older unreported session or an unconfirmed boot. They describe startup checks only. A launcher update applies when you exit and reopen the workspace.
 
-During an active worker session, `cell inspect NAME --json` includes a `network` object with the selected profile, services started, preview status, worker policy and guest startup checks. Service names describe startup, not continuous health. The launcher reports host enforcement as `not_tested` because it does not run a host probe on every launch. Use `cell test network NAME` separately. No URLs, tokens, response bodies or host paths appear in the network object. The field disappears when the worker exits.
+During an active worker session, `cell inspect NAME --json` includes a `network` object with the selected profile, services started, preview status, worker policy and guest startup checks. Service names describe startup. Cell does not continuously probe their health. When available, `network.reads` reports live read budgets, attempts, latency, failures, denials and response bytes separately from inference. The launcher reports host enforcement as `not_tested` because it does not run a host probe on every launch. Use `cell test network NAME` separately. No URLs, tokens, response bodies or host paths appear in the network object. The field disappears when the worker exits.
 
 Run `cell inspect NAME` while a session is open. Use `cell -i` to watch several cells. The optional `phase` and `autosave` fields in inspection JSON are live observations. A missing value means the status was unavailable or the operation has ended. Incognito has no workspace autosave.
 
@@ -239,12 +261,18 @@ options:
                         mount a live directory read-only at /mnt/NAME on
                         macOS, or edit one isolated snapshot with DIR:cow at
                         /project.
-  --network PROFILE     use an installed offline profile such as replay or
-                        outage
+  --network PROFILE     select an installed network profile for this run
+  --trace               keep recent fixture and broker events in memory
+  --plan                print the network and service plan without launching
+  --compose FILE        select approved services from a Compose file
   --preview PORT        show a private local URL for a text preview of GET /
                         in the worker
-  --service NAME        start a disposable service on worker loopback. Repeat
-                        for up to four.
+  --volume              enable encrypted /data and worker cache for this and
+                        future normal runs
+  --temporary-services  discard service data on exit while keeping the
+                        workspace and build cache
+  --service NAME        start a private service. Declared volumes persist
+                        outside incognito.
   --fetch HTTPS_URL     import one public file into /input/resource.bin before
                         launch
   --keep-warm           preboot a clean macOS VM after this run for up to 10
@@ -337,7 +365,9 @@ cell workspace traces [-h] [--keep N] [--apply] name [workspace]
 ```text
 cell image ls [-h] [--for PROJECT] [--json]
 cell image build [-h] [--services] [--refresh | --manifest | --verify]
-cell image prepare [-h] [--clear] name
+cell image prepare [-h] [--compose FILE] [--service NAME] [-w NAME]
+                          [--clear]
+                          name
 cell image pull [-h] (--from REGISTRY/REPO | --for PROJECT)
                        [--replace OLD_DIGEST]
                        image
@@ -482,7 +512,9 @@ cell system doctor [-h] [--privacy] [--json]
 cell system upgrade [-h] [--dry-run] [--json] [--image IMAGE] name
 cell system gc [-h] [--dry-run | --apply] [name]
 cell system status [-h] [--watch | --interactive | --json]
-cell system warm [-h] [--incognito] name
+cell system warm [-h] [--compose FILE] [--service NAME] [-w NAME]
+                        [--volume] [--incognito]
+                        name
 cell system usage [-h] [--json]
 cell system quota [-h] [--add ADD] name
 cell system snapshot [-h] name

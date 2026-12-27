@@ -5,6 +5,7 @@ import socket
 from types import SimpleNamespace
 from pathlib import Path
 import runpy
+from unittest.mock import patch
 
 cli = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin/cell"))
 import cell_network  # noqa: E402
@@ -56,3 +57,23 @@ except ValueError:
 else:
     raise AssertionError("unexpected shutdown traffic passed")
 print("Network witness detected traffic during shutdown")
+
+
+def failed_exchange(root, config, *args, token, **kwargs):
+    with socket.create_connection(("127.0.0.1", config["port"]), timeout=2) as peer:
+        peer.sendall(token)
+    raise ValueError("private exchange failed")
+
+
+with socket.socket() as probe:
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+with patch.object(cell_network, "check_route", side_effect=failed_exchange):
+    try:
+        cell_network.check_linux_route(Path("pilot"), dict(port=port), None, None, None)
+    except ValueError as exc:
+        if "relay challenge reached the host" not in str(exc):
+            raise
+    else:
+        raise AssertionError("failed exchange passed")
+print("Host witness detected the challenge despite a failed private exchange")

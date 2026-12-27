@@ -10,7 +10,7 @@ Run shell examples from the repository root. Start with synthetic data and verif
 - **Operate** · [Inspect](#inspect-a-running-cell) · [Stop](#stop-a-session) · [Session recovery](#session-recovery) · [Retention](#choose-what-to-keep)
 - **Verify** · [Network isolation](#network-isolation) · [Offline pilots](#offline-pilot-checks) · [Verification](#verification)
 
-**Check your launcher first.** Run `command -v cell` and `cell --version`. This checkout reports `cell 4.32.0-rc.2`. A launcher that only prints `cell 3` predates numbered releases and may lack directory review. See the [release notes](../CHANGELOG.md) and [RC1 qualification and rollback instructions](RELEASE.md). If OpenCode reports `Unrecognized flag: --incognito`, the flag reached the wrong program. The legacy Cell CLI forwards it directly to OpenCode. Stop and [replace the launcher](#replace-the-installed-launcher) or [install a separate pilot](#upgrade-with-a-separate-pilot). Both require a new v3 guest. See [private launch troubleshooting](research/INCOGNITO.md#which-launcher-owns-the-flag).
+**Check your launcher first.** Run `command -v cell` and `cell --version`. This checkout reports `cell 4.32.0-rc.2`. A launcher that only prints `cell 3` predates numbered releases and may lack directory review. See the [release notes](../CHANGELOG.md) and [RC2 qualification and rollback instructions](RELEASE.md). If OpenCode reports `Unrecognized flag: --incognito`, the flag reached the wrong program. The legacy Cell CLI forwards it directly to OpenCode. Stop and [replace the launcher](#replace-the-installed-launcher) or [install a separate pilot](#upgrade-with-a-separate-pilot). Both require a new v3 guest. See [private launch troubleshooting](research/INCOGNITO.md#which-launcher-owns-the-flag).
 
 ## Run a cell
 
@@ -64,11 +64,13 @@ cell inspect purple
 cell run purple --keep-warm
 ```
 
-The next unmounted run automatically uses the prepared boot once. Repeating `cell system warm purple` checks the idle VM and reports the remaining time. It leaves the deadline unchanged. A changed runtime or a boot within five seconds of expiry gets a fresh VM. Add `--keep-warm` to a normal run to prepare another clean boot in the background after a successful exit. The used VM shuts down first. Run `cell stop purple` to cancel preparation or shut down standby early.
+The next compatible run without a live mount automatically uses the prepared boot once. Repeating `cell system warm purple` checks the idle VM and reports the remaining time. It leaves the deadline unchanged. A changed runtime or a boot within five seconds of expiry gets a fresh VM. Add `--keep-warm` to a normal run to prepare another clean boot in the background after a successful exit. The used VM shuts down first. Run `cell stop purple` to cancel preparation or shut down standby early.
 
 A run waits for preparation in progress. Cell checks the boot identity, read-only tools mount, current runtime and guest isolation before handing over any session data. The usual input snapshot, model checks and workspace restore still take time. Linux keeps its per-run VM network namespace.
 
-The same empty disposable standby can serve either mode. The Incognito spelling also works.
+For [disk-backed projects and services](DEVELOPMENT.md#prepare-a-set-of-service-images-on-macos), preboot with `cell system warm NAME --volume` and repeat the same service selection on launch. The existing disk stays locked until a matching normal session starts. Disk-backed runs cannot use `--keep-warm`.
+
+An empty standby without a disk can serve either mode. For example, to preboot for incognito, run the following commands.
 
 ```sh
 cell system warm purple --incognito
@@ -394,7 +396,7 @@ cell run reading -m books="$HOME/Books" -m papers="$HOME/Papers" --fresh
 cell run purple -m project=. "Describe the layout of /mnt/project."
 ```
 
-The only supported mode is read-only. Mounts can accompany a separate `--input` snapshot. Keep outputs outside every mount. Trees containing symlinks or special files fail the live mount check. Use `--input` for smaller trees where skipping those entries is appropriate.
+Live mounts are read-only. To edit a private copy instead, use an [editable snapshot](DEVELOPMENT.md#edit-a-project). Live mounts can accompany a separate `--input` snapshot. Keep outputs outside every mount. Trees containing symlinks or special files fail the live mount check. Use `--input` for smaller trees where skipping those entries is appropriate.
 
 **Choose a folder whose entire contents you are comfortable sharing.** Files added during a run can become visible. The model can receive excerpts, and normal chats and traces can retain them. Even in incognito, the host path can appear in command history, system logs and temporary Lima settings. Use `--input` for a fixed snapshot. See [mount requirements and limits](NETWORK.md#read-only-mounts).
 
@@ -624,7 +626,7 @@ For legacy ciphertext use `cell data show FILE --legacy --key PATH` with a trust
 
 - The default 30-day expiry blocks new work. It does not delete data. Use `cell config renew pilot --days 7` for a deliberate extension.
 - `cell security rotate pilot` changes the input marker and retains previous markers for detection. Re-import a fresh provider credential to replace one and revoke the old one at the provider.
-- `cell system snapshot pilot` clones a stopped guest. `cell system rollback pilot` restores the snapshot and keeps the earlier disk as a fallback. Inputs, working files, chat selections and selectable outboxes roll back with the snapshot. Later workspaces remain registered and return to empty state. Audit evidence, private receipts, exported packages and keys remain outside rollback. Repeat `cell system rollback pilot` after interruption to finish a pending switch. Other state changes are blocked until completion. A failed staging clone can leave an unused restore VM. Only one snapshot and one prior disk are supported.
+- Cell blocks snapshots and rollback when a workspace has an [encrypted disk](DEVELOPMENT.md#encrypted-workspace-disk). For cells without one, `cell system snapshot pilot` clones a stopped guest. `cell system rollback pilot` restores the snapshot and keeps the earlier disk as a fallback. Inputs, working files, chat selections and selectable outboxes roll back with the snapshot. Later workspaces remain registered and return to empty state. Audit evidence, private receipts, exported packages and keys remain outside rollback. Repeat `cell system rollback pilot` after interruption to finish a pending switch. Other state changes are blocked until completion. A failed staging clone can leave an unused restore VM. Only one snapshot and one prior disk are supported.
 - `cell delete pilot` asks you to type `pilot` once and removes the stopped generation without an archive. Use `cell delete pilot --dry-run` for a preview. Review [the deletion limits](WORKSPACE-KEYS.md#deletion) before confirming.
 - `cell delete pilot --archive` requires interactive confirmation. Export first. It deletes managed disks, local provider and signing secrets, and moves the remaining evidence, inputs and review keys to an archive. `cell system purge FULL_ARCHIVE_NAME` requires a second explicit confirmation. Keep backup retention and provider revocation separate. Filesystem deletion is not cryptographic erasure.
 - Previously generated `/private/tmp/cell-show.*/export.db` files may contain plaintext. Review ownership and active use before removing any stale copies. The new reader never writes a decrypted database to disk.

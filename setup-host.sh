@@ -111,7 +111,7 @@ fi
 id "$OPERATOR" >/dev/null 2>&1 || { echo "$PROG: no operator user $OPERATOR" >&2; exit 2; }
 
 SRC=$(cd "$(dirname "$0")" && pwd -P)
-for source in images/{acme,folio,purple}/cell.toml bin/cell bin/near-models.json bin/cell_{cli,dashboard,output,export,prompt,keys,key_operator,directory,mounts,bulk,resources,workbench,oci_cache,replay,preview,local,linux,providers,opencode,quota,billing,inspect,stop,watchdog,warm,lifecycle,checks,network,assurance,release,recovery,labels}.py templates/{runner,tool_mcp,tool_worker,workbench,replay}.py templates/networks.json templates/workbench-images.json \
+for source in images/{acme,folio,purple}/cell.toml bin/cell bin/near-models.json bin/cell_{volume,cli,dashboard,output,export,prompt,keys,key_operator,directory,mounts,bulk,resources,workbench,pull,oci_cache,replay,preview,local,linux,providers,opencode,quota,billing,inspect,stop,watchdog,warm,lifecycle,checks,network,assurance,release,recovery,labels}.py templates/{volume,runner,tool_mcp,tool_worker,workbench,replay}.py templates/networks.json templates/workbench-images.json \
               scripts/install-status.py egress-policy.py model/{locked.mjs,wire.mjs,dcap.bundle.js,near.bundle.mjs,package.json}; do
   [[ -s "$SRC/$source" && ! -L "$SRC/$source" ]] || {
     echo "$PROG: missing or invalid Cell source $source" >&2
@@ -252,14 +252,21 @@ fi
 # ---- Host cryptography and authenticated inference service -----------------
 PY=python3
 [ -x /opt/homebrew/bin/python3 ] && PY=/opt/homebrew/bin/python3
+# sudo may preserve the operator's HOME. Never use their pip cache as root.
+install_host_dependencies() {
+  "$CELL_ROOT/venv/bin/python" -I -m pip install --no-cache-dir --disable-pip-version-check "$@"
+}
 if ! "$CELL_ROOT/venv/bin/python" -I -c 'import cryptography' 2>/dev/null; then
   "$PY" -m venv "$CELL_ROOT/venv"
-  "$CELL_ROOT/venv/bin/pip" install -q --disable-pip-version-check 'cryptography==50.0.2'
+  install_host_dependencies -q 'cryptography==50.0.2'
   chown -R root:"$GROUP" "$CELL_ROOT/venv"
   chmod -R go-w "$CELL_ROOT/venv"
 fi
+if ! "$CELL_ROOT/venv/bin/python" -I -c 'import yaml; assert yaml.__version__ == "6.0.3"' 2>/dev/null; then
+  install_host_dependencies -q 'PyYAML==6.0.3'
+fi
 if [[ "$TINFOIL" == 1 ]]; then
-  "$CELL_ROOT/venv/bin/python" -I -m pip install --disable-pip-version-check --only-binary=:all: \
+  install_host_dependencies --only-binary=:all: \
     'cryptography==50.0.2' 'tinfoil[openai]==0.16.1'
   "$CELL_ROOT/venv/bin/python" -IB -c 'from tinfoil import create_client; import openai'
 fi

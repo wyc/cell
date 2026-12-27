@@ -349,6 +349,7 @@ class LinuxVM(unittest.TestCase):
                 "scripts/linux-lab",
                 "scripts/linux-development",
                 "scripts/check-development",
+                "scripts/check-service-startup",
                 "tests/test_replay.py",
                 "bin/cell_replay.py",
                 "bin/cell_preview.py",

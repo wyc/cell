@@ -1,21 +1,14 @@
 # Offline OCI dependency replay
 
-**Status** · The live service pilot passed on Apple Silicon macOS with Lima VZ and on nested Linux arm64 with QEMU/KVM on 2026-12-26. Linux amd64 service replay remains unverified.
+Cell runs approved OCI services inside the disposable VM. Image preparation needs registry access on the operator host. Launch and recovery work offline.
 
-The pilot prepared both sample images once, then ran Redis and PostgreSQL together in two fresh incognito VMs with reversed startup order. Each run checked fresh storage and wrote synthetic data. A third VM without services confirmed both ports were closed. The separate Linux VM checks passed for network isolation, normal exit and forced interruption. The lab was removed.
+The [RC2 macOS and Linux checks](RELEASE.md#rc2-results) verified both service orders, isolated incognito runs and recovery of acknowledged Redis and PostgreSQL writes after a forced stop. Run `./scripts/check-development --services --report PATH` on a host with the service base and ORAS. Choose a new report file.
 
-The encrypted cache stores verified image blobs. Each fresh guest still imports the images and starts the containers.
-
-- On macOS, the operator confirmed the pilot passed and exited cleanly. No development pilot remained. One-second process sampling observed roughly 12 s and 11 s in the guest service startup command. These estimates exclude VM boot and other session setup.
-- In the nested Linux lab, full session staging took 118.3 s and 51.3 s with both services, and 0.3 s without services. These measurements include transfer, import and service startup.
-
-The two runs measured different intervals. Neither isolates individual layer costs. Use `./scripts/check-development --services --report PATH` for a status-only verdict and overall elapsed time. Choose a new file.
-
-For the separate Cargo and npm pilot, read [Network profiles](NETWORK-PROFILES.md). The OCI results above cover service images only.
+For package replay and offline test sites, see [Network profiles](NETWORK-PROFILES.md).
 
 ## What the developer gets
 
-The [optional service base](DEVELOPMENT.md#optional-oci-services) provides a private engine. The operator prepares pinned OCI images once per workspace. A service update can then ship independently of the guest engine or worker tools. Only the image bytes are reusable. Each session starts with fresh service data.
+The [optional service base](DEVELOPMENT.md#optional-oci-services) provides a private engine. The operator prepares pinned OCI images once per workspace. A service update can then ship independently of the guest engine or worker tools. The encrypted image cache and [workspace disk](DEVELOPMENT.md#encrypted-workspace-disk) have separate lifecycles. Normal runs reuse declared data volumes. Incognito starts with fresh service data.
 
 ## CLI
 
@@ -30,15 +23,15 @@ cell run myapp --service redis --service postgres --shell
 
 Only an explicit pull can contact a registry. Listing shows the selected digest, guest platform, size and local availability for each service. A cache miss during a run names the preparation command the operator can use later. The agent cannot authorize a download.
 
-## First pilot · OCI service images
+## How image replay works
 
 1. **Select.** Resolve the requested name against the administrator's [service catalog](../templates/services.json). Accept only installed definitions. Redis and PostgreSQL are sample entries. A tag selects a catalog entry. A registry tag change alone cannot change the approved digest.
 2. **Prepare.** Cell selects the native Linux guest platform, either arm64 or amd64. A downloader outside the worker retrieves the pinned index over HTTPS, selects the matching platform manifest and downloads only its configuration and layers. Check descriptors, sizes and digests before publishing. Never execute the image during import.
 3. **Seal.** Store blobs by digest within the workspace. Atomically publish a manifest recording the service, registry, index digest, platform, platform manifest digest, configuration, layer digests and sizes. A failed update leaves the previous selection intact. Reuse verified layers within that workspace.
-4. **Replay.** Before starting the worker, check the requested snapshot against current policy and the guest platform. Transfer only the selected artifacts to a trusted guest importer. Verify the imported identity and start the exact image with runtime pulls disabled. Refuse a missing snapshot or incompatible engine. Never silently substitute a baked image, another platform or a newer tag.
+4. **Replay.** Check the selected snapshot against current policy and guest architecture. A fresh guest imports the selected layers. On macOS, a matching [prepared template](DEVELOPMENT.md#prepare-a-set-of-service-images-on-macos) skips that transfer. It holds unpacked public images outside the encrypted cache. Cell checks image IDs and rejects an unexpected image, container or volume in the prepared inventory. Runtime pulls remain disabled.
 5. **Update and roll back.** Show the operator the old and new digests before switching the workspace selection. Keep running sessions pinned. Permit rollback to a retained digest only while administrator policy still approves it. Reclaim unreferenced blobs after active sessions release them.
 
-Cell enforces common launch restrictions and resource limits. Selected images share private loopback with the worker. The controller retains its separate network. The worker gets only the selected connection variables. It receives no registry credentials, Docker socket, host port mappings or writable cache. Arbitrary images and repository-supplied Compose files are outside this pilot.
+Cell enforces common launch restrictions and resource limits. Selected images share private loopback with the worker. The controller retains its separate network. The worker gets only the selected connection variables. It receives no registry credentials, Docker socket, host port mappings or writable image cache. An explicitly selected [Compose file](NETWORK-PROFILES.md#select-services-from-compose) can choose approved images and dependencies. Cell rejects arbitrary image references, builds and host mounts.
 
 ## Updating a selection
 
@@ -55,18 +48,18 @@ The cache accepts OCI and Docker schema 2 indexes with Linux images and gzip or 
 
 Keep the [existing network boundary](NETWORK.md). The operator's downloader is the HTTPS client. It can report registry decisions, bytes, elapsed time and cache hits without intercepting TLS. A live proxy would let worker-controlled requests reveal information even to an approved registry. Offline replay avoids that channel.
 
-For application debugging, consider a separate opt-in mode for developer-owned test services inside the disposable VM. Start with request counts, latency, status codes and connection failures. Use application instrumentation for more detail. Keep the inference broker, provider credentials and attestation traffic outside this feature. General TLS interception and a guest-wide inspection CA are out of scope.
+Use [bounded network tracing](NETWORK-PROFILES.md#trace-a-network-profile) for fixture and broker decisions. The trace excludes private service traffic and model requests. Use application instrumentation for more detail. General TLS interception and a guest-wide inspection CA are out of scope.
 
 ## Privacy and lifecycle
 
-- Default to aggregate counters. Keep URLs, headers, bodies, credentials and image or package names out of routine logs. Show artifact details only to the operator on request.
+- Pull and startup progress includes service names, image digests and download sizes. Keep terminal recordings private. The development report stores status and timings without raw command output.
 - Protect saved manifests and artifacts with the workspace's storage policy. Include them in quota accounting and workspace deletion. Avoid cross-workspace cache lookups.
 - Incognito may consume a snapshot explicitly selected by the operator. It must leave no new cache entries, access history or persistent diagnostics.
 - Treat every dependency as untrusted code. A matching digest confirms the selected bytes. It says nothing about what the package will do when imported.
 
 ## Acceptance checks
 
-- After preparation, two fresh VMs start both services with zero registry requests. Verify Redis PING and a PostgreSQL query from the worker. Write synthetic records to both and confirm the next VM starts empty.
+- After preparation, two fresh VMs start both services with zero registry requests. Verify Redis PING and a PostgreSQL query from the worker. Write synthetic records to both in a normal run. Confirm incognito starts empty, then verify the records in the next normal VM.
 - Remove a layer, alter a blob, revoke a digest and select the wrong architecture in separate tests. Each run stops before worker startup with a specific error and no online fallback.
 - Change the upstream tag and confirm offline replay stays pinned. Update Redis explicitly and confirm PostgreSQL, the VM base and an active session retain their original digests.
 - Verify the worker cannot reach the engine socket, controller relay or external network. Confirm the guest removes both services on exit and forced shutdown.
